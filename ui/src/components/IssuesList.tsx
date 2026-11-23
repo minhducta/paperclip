@@ -828,7 +828,10 @@ function StreamlinedIssuesList({
   const [renderedIssueRowLimit, setRenderedIssueRowLimit] = useState(INITIAL_ISSUE_ROW_RENDER_LIMIT);
   const [visibleIssueColumns, setVisibleIssueColumns] = useState<InboxIssueColumn[]>(initialPreferences.columns);
   const renderedIssueIdsRef = useRef("");
-  const initialServerFillRequestedRef = useRef(false);
+  // Loaded server issue count at which we last auto-requested a page because the
+  // list could not scroll. Lets a short (e.g. client-filtered) list keep filling
+  // one page at a time, without re-requesting while the same page is pending.
+  const initialServerFillRequestedForCountRef = useRef<number | null>(null);
   const deferredIssueSearch = useDeferredValue(issueSearch);
   const normalizedIssueSearch = deferredIssueSearch.trim().toLowerCase();
 
@@ -1622,8 +1625,8 @@ function StreamlinedIssuesList({
         const threshold = scrollHeight - ISSUE_SCROLL_LOAD_THRESHOLD_PX;
         if (scrollBottom >= threshold) {
           if (trigger === "initial" && !hasMoreRenderedRows && hasMoreIssues && !hasScrollableOverflow) {
-            if (initialServerFillRequestedRef.current) return;
-            initialServerFillRequestedRef.current = true;
+            if (initialServerFillRequestedForCountRef.current === issues.length) return;
+            initialServerFillRequestedForCountRef.current = issues.length;
           }
           loadMoreIssueRows();
         }
@@ -1641,7 +1644,7 @@ function StreamlinedIssuesList({
       window.removeEventListener("resize", handleResize);
       if (animationFrameId !== null) window.cancelAnimationFrame(animationFrameId);
     };
-  }, [canLoadMoreIssues, hasMoreIssues, hasMoreRenderedRows, loadMoreIssueRows]);
+  }, [canLoadMoreIssues, hasMoreIssues, hasMoreRenderedRows, issues.length, loadMoreIssueRows]);
 
   const newIssueDefaults = useCallback((group?: { key: string; items: Issue[] }) => {
     const groupKey = group?.key;

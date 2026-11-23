@@ -1703,6 +1703,61 @@ describe("IssuesList", () => {
     });
   });
 
+  it("keeps filling from the server while a short filtered list cannot scroll", async () => {
+    const createPage = (start: number) => Array.from({ length: 5 }, (_, index) =>
+      createIssue({
+        id: `issue-${start + index}`,
+        identifier: `PAP-${start + index}`,
+        title: `Issue ${start + index}`,
+      }),
+    );
+    const onLoadMoreIssues = vi.fn();
+    // Viewport is taller than the content, so no scroll event can ever fire.
+    setDocumentScrollMetrics({ innerHeight: 2000, scrollY: 0, scrollHeight: 1000 });
+
+    const renderList = (issues: Issue[]) => (
+      <IssuesList
+        issues={issues}
+        agents={[]}
+        projects={[]}
+        viewStateKey="paperclip:test-issues"
+        hasMoreIssues
+        onLoadMoreIssues={onLoadMoreIssues}
+        onUpdateIssue={() => undefined}
+      />
+    );
+
+    const { root, queryClient } = renderWithQueryClient(renderList(createPage(1)), container);
+    await waitForAssertion(() => {
+      expect(onLoadMoreIssues).toHaveBeenCalledTimes(1);
+    });
+
+    // The next server page arrives but the visible list is still too short to scroll.
+    act(() => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider>
+            {renderList([...createPage(1), ...createPage(6)])}
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await flushAnimationFrame();
+
+    await waitForAssertion(() => {
+      expect(onLoadMoreIssues).toHaveBeenCalledTimes(2);
+    });
+
+    // Re-rendering without new issues must not request the same page again.
+    await flush();
+    await flushAnimationFrame();
+    expect(onLoadMoreIssues).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
   it("skips deferred row sizing for expanded parent rows with visible children", async () => {
     const parentIssue = createIssue({
       id: "issue-parent",
