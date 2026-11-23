@@ -1387,6 +1387,72 @@ describe("IssuesList", () => {
     });
   });
 
+  it("loads every task in scope with blockers for the graph view", async () => {
+    localStorage.setItem(
+      "paperclip:test-issues:company-1",
+      JSON.stringify({ viewMode: "graph" }),
+    );
+
+    const parent = createIssue({ id: "graph-parent", identifier: "PAP-1", title: "Graph parent" });
+    const child = createIssue({
+      id: "graph-child",
+      identifier: "PAP-2",
+      title: "Graph child",
+      parentId: "graph-parent",
+    });
+    const blocked = createIssue({
+      id: "graph-blocked",
+      identifier: "PAP-3",
+      title: "Graph blocked",
+      blockedBy: [{
+        id: "graph-child",
+        identifier: "PAP-2",
+        title: "Graph child",
+        status: "todo",
+        priority: "medium",
+        assigneeAgentId: null,
+        assigneeUserId: null,
+      }],
+    });
+    const lonely = createIssue({ id: "graph-lonely", identifier: "PAP-4", title: "Graph lonely" });
+
+    mockIssuesApi.list.mockResolvedValue([parent, child, blocked, lonely]);
+
+    const { root } = renderWithQueryClient(
+      <IssuesList
+        issues={[]}
+        agents={[]}
+        projects={[]}
+        projectId="project-1"
+        viewStateKey="paperclip:test-issues"
+        onUpdateIssue={() => undefined}
+      />,
+      container,
+    );
+
+    await waitForAssertion(() => {
+      expect(mockIssuesApi.list).toHaveBeenCalledWith("company-1", expect.objectContaining({
+        projectId: "project-1",
+        includeBlockedBy: true,
+        limit: 1000,
+      }), { signal: expect.any(AbortSignal) });
+      const graph = container.querySelector('[data-testid="issue-graph-view"]');
+      expect(graph).not.toBeNull();
+      expect(graph?.querySelector('[data-issue-id="graph-parent"]')).not.toBeNull();
+      expect(graph?.querySelector('[data-issue-id="graph-child"]')).not.toBeNull();
+      expect(graph?.querySelector('[data-issue-id="graph-blocked"]')).not.toBeNull();
+      expect(graph?.querySelector('[data-issue-id="graph-lonely"]')).toBeNull();
+      expect(graph?.querySelectorAll('[data-edge-kind="parent"]')).toHaveLength(1);
+      expect(graph?.querySelectorAll('[data-edge-kind="blocks"]')).toHaveLength(1);
+      expect(graph?.textContent).toContain("(1 hidden)");
+    });
+    expect(mockKanbanBoard).not.toHaveBeenCalled();
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
   it("uses compact cards and collapsed cold lanes for high-volume boards", async () => {
     localStorage.setItem(
       "paperclip:test-issues:company-1",

@@ -58,6 +58,7 @@ import {
   issueTrailingColumns,
 } from "./IssueColumns";
 import { StatusIcon } from "./StatusIcon";
+import { IssueGraphView } from "./IssueGraphView";
 import { EmptyState } from "./EmptyState";
 import { Identity } from "./Identity";
 import { IssueGroupHeader } from "./IssueGroupHeader";
@@ -73,6 +74,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { CircleDot, Plus, ArrowUpDown, Layers, Check, ChevronRight, List, ListTree, User, Search, CircleSlash2, ChevronsDownUp, PanelTopClose, RotateCcw, ListCollapse,
   SquareKanban,
+  Network,
 } from "lucide-react";
 import {
   KanbanBoard,
@@ -100,6 +102,8 @@ import { Badge } from "@/components/ui/badge";
 const ISSUE_SEARCH_DEBOUNCE_MS = 250;
 const ISSUE_SEARCH_RESULT_LIMIT = 200;
 const ISSUE_BOARD_COLUMN_RESULT_LIMIT = 200;
+// Matches the server's ISSUE_LIST_MAX_LIMIT: the graph needs every task in scope at once.
+const ISSUE_GRAPH_RESULT_LIMIT = 1000;
 type IssuesListNavEntry =
   | { type: "group"; key: string; collapsed: boolean }
   | { type: "issue"; issue: Issue; hasChildren: boolean; expanded: boolean; budgetOrdinal: number };
@@ -162,7 +166,7 @@ export type IssueViewState = IssueFilterState & {
   sortField: IssueSortField;
   sortDir: "asc" | "desc";
   groupBy: "status" | "priority" | "assignee" | "project" | "workspace" | "parent" | "none";
-  viewMode: "list" | "board";
+  viewMode: "list" | "board" | "graph";
   nestingEnabled: boolean;
   showDateGroupSeparators: boolean;
   collapsedGroups: string[];
@@ -217,7 +221,7 @@ function normalizeIssueViewState(value: unknown): IssueViewState {
     groupBy: ["status", "priority", "assignee", "project", "workspace", "parent", "none"].includes(parsed.groupBy ?? "")
       ? parsed.groupBy as IssueViewState["groupBy"]
       : defaultViewState.groupBy,
-    viewMode: parsed.viewMode === "board" ? "board" : "list",
+    viewMode: parsed.viewMode === "board" || parsed.viewMode === "graph" ? parsed.viewMode : "list",
     nestingEnabled: parsed.nestingEnabled !== false,
     showDateGroupSeparators: parsed.showDateGroupSeparators !== false,
     collapsedGroups: Array.isArray(parsed.collapsedGroups)
@@ -951,6 +955,29 @@ function StreamlinedIssuesList({
       placeholderData: (previousData: Issue[] | undefined) => previousData,
     })),
   });
+  const graphIssueQuery = useQuery({
+    queryKey: [
+      ...queryKeys.issues.list(selectedCompanyId ?? "__no-company__"),
+      "graph",
+      normalizedIssueSearch,
+      projectId ?? "__all-projects__",
+      searchFilters ?? {},
+      "compact",
+      ISSUE_GRAPH_RESULT_LIMIT,
+      enableRoutineVisibilityFilter ? "with-routine-executions" : "without-routine-executions",
+    ],
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      issuesApi.listCompact(selectedCompanyId!, {
+        ...searchFilters,
+        ...(normalizedIssueSearch.length > 0 ? { q: normalizedIssueSearch } : {}),
+        projectId,
+        includeBlockedBy: true,
+        limit: ISSUE_GRAPH_RESULT_LIMIT,
+        ...(enableRoutineVisibilityFilter ? { includeRoutineExecutions: true } : {}),
+      }, { signal }).then((rows) => rows as Issue[]),
+    enabled: !!selectedCompanyId && viewState.viewMode === "graph" && !searchWithinLoadedIssues,
+    placeholderData: (previousData: Issue[] | undefined) => previousData,
+  });
   const { data: executionWorkspaces = [] } = useQuery({
     queryKey: selectedCompanyId
       ? queryKeys.executionWorkspaces.summaryList(selectedCompanyId)
@@ -1165,10 +1192,17 @@ function StreamlinedIssuesList({
     [boardIssueQueries, searchWithinLoadedIssues, viewState.viewMode],
   );
 
+  const graphIssues = useMemo(() => {
+    if (viewState.viewMode !== "graph" || searchWithinLoadedIssues) return null;
+    return graphIssueQuery.data ?? (graphIssueQuery.isPending ? issues : []);
+  }, [graphIssueQuery.data, graphIssueQuery.isPending, issues, searchWithinLoadedIssues, viewState.viewMode]);
+  const graphLimitReached =
+    graphIssues !== null && (graphIssueQuery.data?.length ?? 0) === ISSUE_GRAPH_RESULT_LIMIT;
+
   const sourceIssues = useMemo(() => {
     const useRemoteSearch = normalizedIssueSearch.length > 0 && !searchWithinLoadedIssues;
-    return boardIssues ?? (useRemoteSearch ? searchedIssues : issues);
-  }, [boardIssues, issues, normalizedIssueSearch, searchedIssues, searchWithinLoadedIssues]);
+    return boardIssues ?? graphIssues ?? (useRemoteSearch ? searchedIssues : issues);
+  }, [boardIssues, graphIssues, issues, normalizedIssueSearch, searchedIssues, searchWithinLoadedIssues]);
 
   const searchScopedIssues = useMemo(
     () => normalizedIssueSearch.length > 0 && searchWithinLoadedIssues
@@ -1799,6 +1833,15 @@ function StreamlinedIssuesList({
             >
               <SquareKanban className="h-3.5 w-3.5" />
             </button>
+            <button
+              className={`flex h-8 w-8 items-center justify-center transition-colors ${viewState.viewMode === "graph" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              onClick={() => updateView({ viewMode: "graph" })}
+              title="Graph view"
+              aria-label="Graph view"
+              aria-pressed={viewState.viewMode === "graph"}
+            >
+              <Network className="h-3.5 w-3.5" />
+            </button>
           </div>
 
           {viewState.viewMode === "list" && (
@@ -2014,6 +2057,11 @@ function StreamlinedIssuesList({
           Showing up to {ISSUE_SEARCH_RESULT_LIMIT} matches. Refine the search to narrow further.
         </p>
       )}
+      {graphLimitReached && (
+        <p className="text-xs text-muted-foreground">
+          The graph is showing the first {ISSUE_GRAPH_RESULT_LIMIT} tasks. Filter by project or refine the search to see the rest.
+        </p>
+      )}
       {boardColumnLimitReached && (
         <p className="text-xs text-muted-foreground">
           Some board columns are showing up to {ISSUE_BOARD_COLUMN_RESULT_LIMIT} tasks. Refine filters or search to reveal the rest.
@@ -2028,7 +2076,9 @@ function StreamlinedIssuesList({
         />
       )}
 
-      {viewState.viewMode === "board" ? (
+      {viewState.viewMode === "graph" ? (
+        <IssueGraphView issues={filtered} agents={agents} liveIssueIds={liveIssueIds} />
+      ) : viewState.viewMode === "board" ? (
         <KanbanBoard
           issues={filtered}
           agents={agents}

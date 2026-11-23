@@ -1628,7 +1628,7 @@ V1 UI routes:
 - `/` dashboard
 - `/companies` company list/create
 - `/companies/:id/org` org chart and agent status
-- `/companies/:id/tasks` task list/kanban
+- `/companies/:id/tasks` task list/kanban/graph. The graph view loads up to 1000 tasks in scope (current project, filters and search) with `includeBlockedBy`, then draws parent → subtask and blocker → blocked links. Tasks without links are hidden by default, and blockers outside the view appear as dashed nodes (locked stubs stay unreadable). It is read-only and adds no API surface.
 - `/companies/:id/agents/:agentId` agent detail
 - `/companies/:id/costs` cost and budget dashboard
 - `/companies/:id/approvals` pending/history approvals
