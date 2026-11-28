@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useCallback, useRef, useState } from "react";
+import { useEffect, useMemo, useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "@/lib/router";
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -22,6 +22,7 @@ import { useStreamlinedUiEnabled } from "../hooks/useStreamlinedUiEnabled";
 import { useCombinedInboxTasksEnabled } from "../hooks/useCombinedInboxTasksEnabled";
 import { useDialogActions } from "../context/DialogContext";
 import { useInboxBadge } from "../hooks/useInboxBadge";
+import { useInfiniteNextPageLoader } from "../hooks/useInfiniteNextPageLoader";
 import { Inbox } from "./Inbox";
 import {
   ORGANIZATION_SCOPED_PARAMS,
@@ -169,7 +170,6 @@ function OrganizationIssues({
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
-  const fetchNextPageInFlightRef = useRef(false);
 
   const urlSearch = searchParams.get("q") ?? "";
   const [searchOverride, setSearchOverride] = useState<{ search: string; locationSearch: string } | null>(null);
@@ -237,26 +237,28 @@ function OrganizationIssues({
   }, [setBreadcrumbs]);
 
   const issuePageSize = workspaceIdFilter ? WORKSPACE_FILTER_ISSUE_LIMIT : ISSUES_PAGE_SIZE;
+  const issuesQueryKey = useMemo(() => [
+    ...queryKeys.issues.list(selectedCompanyId!),
+    "participant-agent",
+    participantAgentId ?? "__all__",
+    "workspace",
+    workspaceIdFilter ?? "__all__",
+    "compact",
+    "with-routine-executions",
+    "infinite",
+    issuePageSize,
+  ], [issuePageSize, participantAgentId, selectedCompanyId, workspaceIdFilter]);
 
   const {
     data: issuePages,
     isLoading,
+    isFetching,
     isFetchingNextPage,
     error,
     hasNextPage,
     fetchNextPage,
   } = useInfiniteQuery({
-    queryKey: [
-      ...queryKeys.issues.list(selectedCompanyId!),
-      "participant-agent",
-      participantAgentId ?? "__all__",
-      "workspace",
-      workspaceIdFilter ?? "__all__",
-      "compact",
-      "with-routine-executions",
-      "infinite",
-      issuePageSize,
-    ],
+    queryKey: issuesQueryKey,
     queryFn: ({ pageParam, signal }) => issuesApi.listCompact(selectedCompanyId!, {
       participantAgentId,
       workspaceId: workspaceIdFilter,
@@ -277,13 +279,13 @@ function OrganizationIssues({
   const liveIssueIds = useMemo(() => collectLiveIssueIds(liveRuns, issues), [issues, liveRuns]);
   const hasMoreServerIssues = syncedSearch.trim().length === 0
     && hasNextPage === true;
-  const loadMoreServerIssues = useCallback(() => {
-    if (!hasNextPage || isFetchingNextPage || fetchNextPageInFlightRef.current) return;
-    fetchNextPageInFlightRef.current = true;
-    void fetchNextPage({ cancelRefetch: false }).finally(() => {
-      fetchNextPageInFlightRef.current = false;
-    });
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
+  const loadMoreServerIssues = useInfiniteNextPageLoader({
+    queryKey: issuesQueryKey,
+    hasNextPage: hasNextPage === true,
+    isFetching,
+    isFetchingNextPage,
+    fetchNextPage,
+  });
 
   const updateIssue = useMutation({
     mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) =>
