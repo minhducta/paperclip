@@ -29,6 +29,7 @@ import {
 import { groupBy } from "../lib/groupBy";
 import {
   applyIssueFilters,
+  buildIssueServerFilters,
   countActiveIssueFilters,
   defaultIssueFilterState,
   issueFilterLabel,
@@ -38,6 +39,7 @@ import {
   shouldIncludeIssueFilterWorkspaceOption,
   issueStatusOrder,
   type IssueFilterState,
+  type IssueServerFilters,
 } from "../lib/issue-filters";
 import {
   DEFAULT_INBOX_ISSUE_COLUMNS,
@@ -505,6 +507,12 @@ interface IssuesListProps {
   mutedIssueIds?: Set<string>;
   issueBadgeById?: Map<string, string>;
   onLoadMoreIssues?: () => void;
+  /**
+   * Reports the toolbar filters the issue list API can apply, on mount and
+   * whenever they change. Paginated parents pass them to their page query so
+   * the loaded pages already match the filters.
+   */
+  onServerFiltersChange?: (filters: IssueServerFilters) => void;
   onSearchChange?: (search: string) => void;
   /** Opt in per surface while the canonical task row rolls out across collections. */
   rowPresentation?: IssueRowPresentation;
@@ -745,6 +753,7 @@ function StreamlinedIssuesList({
   mutedIssueIds,
   issueBadgeById,
   onLoadMoreIssues,
+  onServerFiltersChange,
   onSearchChange,
   rowPresentation = "legacy",
   toolbarContext,
@@ -910,9 +919,22 @@ function StreamlinedIssuesList({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [issues]);
 
+  const serverFiltersKey = JSON.stringify(
+    buildIssueServerFilters(viewState, currentUserId, enableRoutineVisibilityFilter),
+  );
+  const serverFilters = useMemo(
+    () => JSON.parse(serverFiltersKey) as IssueServerFilters,
+    [serverFiltersKey],
+  );
+  useEffect(() => {
+    onServerFiltersChange?.(serverFilters);
+  }, [onServerFiltersChange, serverFilters]);
+  const serverProjectId = projectId ?? serverFilters.projectId;
+
   const { data: searchedIssues = [] } = useQuery({
     queryKey: [
-      ...queryKeys.issues.search(selectedCompanyId!, normalizedIssueSearch, projectId),
+      ...queryKeys.issues.search(selectedCompanyId!, normalizedIssueSearch, serverProjectId),
+      serverFiltersKey,
       searchFilters ?? {},
       "compact",
       ISSUE_SEARCH_RESULT_LIMIT,
@@ -921,7 +943,8 @@ function StreamlinedIssuesList({
     queryFn: ({ signal }) =>
       issuesApi.listCompact(selectedCompanyId!, {
         q: normalizedIssueSearch,
-        projectId,
+        ...serverFilters,
+        projectId: serverProjectId,
         limit: ISSUE_SEARCH_RESULT_LIMIT,
         ...searchFilters,
         ...(enableRoutineVisibilityFilter ? { includeRoutineExecutions: true } : {}),
@@ -936,7 +959,8 @@ function StreamlinedIssuesList({
         "board-column",
         status,
         normalizedIssueSearch,
-        projectId ?? "__all-projects__",
+        serverProjectId ?? "__all-projects__",
+        serverFiltersKey,
         searchFilters ?? {},
         "compact",
         ISSUE_BOARD_COLUMN_RESULT_LIMIT,
@@ -944,9 +968,10 @@ function StreamlinedIssuesList({
       ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         issuesApi.listCompact(selectedCompanyId!, {
+          ...serverFilters,
           ...searchFilters,
           ...(normalizedIssueSearch.length > 0 ? { q: normalizedIssueSearch } : {}),
-          projectId,
+          projectId: serverProjectId,
           status,
           limit: ISSUE_BOARD_COLUMN_RESULT_LIMIT,
           ...(enableRoutineVisibilityFilter ? { includeRoutineExecutions: true } : {}),
@@ -960,7 +985,8 @@ function StreamlinedIssuesList({
       ...queryKeys.issues.list(selectedCompanyId ?? "__no-company__"),
       "graph",
       normalizedIssueSearch,
-      projectId ?? "__all-projects__",
+      serverProjectId ?? "__all-projects__",
+      serverFiltersKey,
       searchFilters ?? {},
       "compact",
       ISSUE_GRAPH_RESULT_LIMIT,
@@ -968,9 +994,10 @@ function StreamlinedIssuesList({
     ],
     queryFn: ({ signal }: { signal: AbortSignal }) =>
       issuesApi.listCompact(selectedCompanyId!, {
+        ...serverFilters,
         ...searchFilters,
         ...(normalizedIssueSearch.length > 0 ? { q: normalizedIssueSearch } : {}),
-        projectId,
+        projectId: serverProjectId,
         includeBlockedBy: true,
         limit: ISSUE_GRAPH_RESULT_LIMIT,
         ...(enableRoutineVisibilityFilter ? { includeRoutineExecutions: true } : {}),

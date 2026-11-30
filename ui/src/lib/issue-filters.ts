@@ -267,6 +267,50 @@ export function applyIssueFilters(
   return result;
 }
 
+/**
+ * Subset of the issue list API filters that the toolbar filters can be pushed
+ * down to. Every field must select exactly the issues `applyIssueFilters`
+ * keeps for the same state, so the client-side pass stays a no-op narrowing.
+ */
+export type IssueServerFilters = {
+  status?: string;
+  projectId?: string;
+  assigneeAgentId?: string;
+  assigneeUserId?: string;
+  labelId?: string;
+  excludeRoutineExecutions?: boolean;
+};
+
+/**
+ * Translates toolbar filters into issue list API parameters so paginated
+ * surfaces fetch matching issues instead of filtering whatever pages happen to
+ * be loaded. Filters the API cannot express exactly (multi-value project,
+ * assignee and label selections, "Unassigned", creators, priorities,
+ * workspaces, live-only, external objects) stay client-side only.
+ */
+export function buildIssueServerFilters(
+  state: IssueFilterState,
+  currentUserId?: string | null,
+  enableRoutineVisibilityFilter = false,
+): IssueServerFilters {
+  const filters: IssueServerFilters = {};
+  if (state.statuses.length > 0) filters.status = [...state.statuses].sort().join(",");
+  if (state.projects.length === 1) filters.projectId = state.projects[0];
+  if (state.labels.length === 1) filters.labelId = state.labels[0];
+  if (state.assignees.length === 1) {
+    const assignee = state.assignees[0]!;
+    if (assignee === "__me") {
+      if (currentUserId) filters.assigneeUserId = currentUserId;
+    } else if (assignee !== "__unassigned") {
+      filters.assigneeAgentId = assignee;
+    }
+  }
+  if (enableRoutineVisibilityFilter && state.hideRoutineExecutions) {
+    filters.excludeRoutineExecutions = true;
+  }
+  return filters;
+}
+
 export function countActiveIssueFilters(
   state: IssueFilterState,
   enableRoutineVisibilityFilter = false,

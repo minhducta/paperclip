@@ -14,6 +14,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { createIssueDetailLocationState } from "../lib/issueDetailBreadcrumb";
 import { EmptyState } from "../components/EmptyState";
 import { IssuesList } from "../components/IssuesList";
+import type { IssueServerFilters } from "../lib/issue-filters";
 import { TaskViewsMenu } from "../components/TaskViewsMenu";
 import { Button } from "@/components/ui/button";
 import { CircleDot, Plus } from "lucide-react";
@@ -236,6 +237,11 @@ function OrganizationIssues({
     setBreadcrumbs([{ label: "Tasks" }]);
   }, [setBreadcrumbs]);
 
+  // Toolbar filters the API can apply, reported by IssuesList. The page query
+  // waits for the first report so it never loads unfiltered pages that the
+  // client would then have to page through to find matching issues.
+  const [serverFilters, setServerFilters] = useState<IssueServerFilters | null>(null);
+  const serverFiltersKey = serverFilters ? JSON.stringify(serverFilters) : null;
   const issuePageSize = workspaceIdFilter ? WORKSPACE_FILTER_ISSUE_LIMIT : ISSUES_PAGE_SIZE;
   const issuesQueryKey = useMemo(() => [
     ...queryKeys.issues.list(selectedCompanyId!),
@@ -243,11 +249,13 @@ function OrganizationIssues({
     participantAgentId ?? "__all__",
     "workspace",
     workspaceIdFilter ?? "__all__",
+    "filters",
+    serverFiltersKey ?? "__pending__",
     "compact",
     "with-routine-executions",
     "infinite",
     issuePageSize,
-  ], [issuePageSize, participantAgentId, selectedCompanyId, workspaceIdFilter]);
+  ], [issuePageSize, participantAgentId, selectedCompanyId, serverFiltersKey, workspaceIdFilter]);
 
   const {
     data: issuePages,
@@ -260,6 +268,7 @@ function OrganizationIssues({
   } = useInfiniteQuery({
     queryKey: issuesQueryKey,
     queryFn: ({ pageParam, signal }) => issuesApi.listCompact(selectedCompanyId!, {
+      ...serverFilters,
       participantAgentId,
       workspaceId: workspaceIdFilter,
       includeRoutineExecutions: true,
@@ -271,7 +280,7 @@ function OrganizationIssues({
     initialPageParam: 0,
     getNextPageParam: (lastPage, _allPages, lastPageParam) =>
       getNextIssuesPageOffset(lastPage.length, lastPageParam, issuePageSize),
-    enabled: !!selectedCompanyId,
+    enabled: !!selectedCompanyId && serverFilters !== null,
     placeholderData: (previousData) => previousData,
   });
 
@@ -309,7 +318,7 @@ function OrganizationIssues({
   return (
     <IssuesList
       issues={issues ?? []}
-      isLoading={isLoading}
+      isLoading={isLoading || serverFilters === null}
       isLoadingMoreIssues={isFetchingNextPage}
       error={error as Error | null}
       agents={agents}
@@ -328,6 +337,7 @@ function OrganizationIssues({
       enableRoutineVisibilityFilter
       hasMoreIssues={hasMoreServerIssues}
       onLoadMoreIssues={loadMoreServerIssues}
+      onServerFiltersChange={setServerFilters}
       onUpdateIssue={(id, data) => updateIssue.mutate({ id, data })}
       searchFilters={participantAgentId || workspaceIdFilter ? { participantAgentId, workspaceId: workspaceIdFilter } : undefined}
     />

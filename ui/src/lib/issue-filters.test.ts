@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { ExternalObjectSummary, Issue } from "@paperclipai/shared";
 import {
   applyIssueFilters,
+  buildIssueServerFilters,
   countActiveIssueFilters,
   defaultIssueFilterState,
   resolveIssueFilterWorkspaceId,
@@ -251,5 +252,75 @@ describe("issue filters", () => {
     );
 
     expect(filtered).toEqual([]);
+  });
+});
+
+describe("buildIssueServerFilters", () => {
+  it("sends nothing for the default filter state", () => {
+    expect(buildIssueServerFilters(defaultIssueFilterState, "user-1", true)).toEqual({});
+  });
+
+  it("pushes statuses and single project, label and agent selections to the API", () => {
+    expect(buildIssueServerFilters({
+      ...defaultIssueFilterState,
+      statuses: ["todo", "blocked"],
+      projects: ["project-1"],
+      labels: ["label-1"],
+      assignees: ["agent-1"],
+    })).toEqual({
+      status: "blocked,todo",
+      projectId: "project-1",
+      labelId: "label-1",
+      assigneeAgentId: "agent-1",
+    });
+  });
+
+  it("keeps multi-value selections client-side because the API takes a single value", () => {
+    expect(buildIssueServerFilters({
+      ...defaultIssueFilterState,
+      projects: ["project-1", "project-2"],
+      labels: ["label-1", "label-2"],
+      assignees: ["agent-1", "agent-2"],
+    })).toEqual({});
+  });
+
+  it("maps the Me assignee to the current user and keeps Unassigned client-side", () => {
+    const me = { ...defaultIssueFilterState, assignees: ["__me"] };
+    expect(buildIssueServerFilters(me, "user-1")).toEqual({ assigneeUserId: "user-1" });
+    expect(buildIssueServerFilters(me, null)).toEqual({});
+    expect(buildIssueServerFilters({ ...defaultIssueFilterState, assignees: ["__unassigned"] }, "user-1")).toEqual({});
+  });
+
+  it("excludes routine executions only when the surface enables that filter", () => {
+    const state = { ...defaultIssueFilterState, hideRoutineExecutions: true };
+    expect(buildIssueServerFilters(state, null, true)).toEqual({ excludeRoutineExecutions: true });
+    expect(buildIssueServerFilters(state, null, false)).toEqual({});
+  });
+
+  it("selects the same issues the client-side filter keeps", () => {
+    const issues = [
+      makeIssue({ id: "a", status: "todo", projectId: "project-1", assigneeAgentId: "agent-1", labelIds: ["label-1"] }),
+      makeIssue({ id: "b", status: "done", projectId: "project-1", assigneeAgentId: "agent-1", labelIds: ["label-1"] }),
+      makeIssue({ id: "c", status: "todo", projectId: "project-2", assigneeAgentId: "agent-1", labelIds: ["label-1"] }),
+      makeIssue({ id: "d", status: "todo", projectId: "project-1", assigneeAgentId: "agent-2", labelIds: ["label-1"] }),
+      makeIssue({ id: "e", status: "todo", projectId: "project-1", assigneeAgentId: "agent-1", labelIds: [] }),
+    ];
+    const state = {
+      ...defaultIssueFilterState,
+      statuses: ["todo"],
+      projects: ["project-1"],
+      assignees: ["agent-1"],
+      labels: ["label-1"],
+    };
+    const server = buildIssueServerFilters(state);
+    const statuses = server.status!.split(",");
+    const serverSelected = issues.filter((issue) =>
+      statuses.includes(issue.status)
+      && issue.projectId === server.projectId
+      && issue.assigneeAgentId === server.assigneeAgentId
+      && (issue.labelIds ?? []).includes(server.labelId!));
+    expect(serverSelected.map((issue) => issue.id)).toEqual(
+      applyIssueFilters(issues, state).map((issue) => issue.id),
+    );
   });
 });

@@ -1453,6 +1453,41 @@ describe("IssuesList", () => {
     });
   });
 
+  it("pushes toolbar filters to the API instead of filtering only loaded pages", async () => {
+    localStorage.setItem(
+      "paperclip:test-issues:company-1",
+      JSON.stringify({ viewMode: "board", projects: ["project-deep"], statuses: ["blocked", "todo"] }),
+    );
+    const onServerFiltersChange = vi.fn();
+
+    const { root } = renderWithQueryClient(
+      <IssuesList
+        issues={[]}
+        agents={[]}
+        projects={[]}
+        viewStateKey="paperclip:test-issues"
+        onServerFiltersChange={onServerFiltersChange}
+        onUpdateIssue={() => undefined}
+      />,
+      container,
+    );
+
+    await waitForAssertion(() => {
+      expect(onServerFiltersChange).toHaveBeenLastCalledWith({
+        projectId: "project-deep",
+        status: "blocked,todo",
+      });
+      expect(mockIssuesApi.list).toHaveBeenCalledWith("company-1", expect.objectContaining({
+        projectId: "project-deep",
+        status: "blocked",
+      }), { signal: expect.any(AbortSignal) });
+    });
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
   it("uses compact cards and collapsed cold lanes for high-volume boards", async () => {
     localStorage.setItem(
       "paperclip:test-issues:company-1",
