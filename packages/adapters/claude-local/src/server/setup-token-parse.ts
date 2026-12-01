@@ -47,6 +47,17 @@ export const SETUP_TOKEN_AUTH_URLS = [
   "https://claude.com/cai/oauth/authorize",
 ] as const;
 
+// The one origin-and-path pair that also accepts the compact query. `claude`
+// 2.1.331 prints the authorization URL as this path plus one opaque request id
+// as the whole query (no keys), for example
+// `https://claude.ai/oauth/authorize?<id>`. The id resolves on claude.ai.
+export const SETUP_TOKEN_COMPACT_AUTH_URL = "https://claude.ai/oauth/authorize";
+
+// The compact query: one opaque request id. The live 2.1.331 capture measured 43
+// base64url characters. The class has no `=`, `&`, or `%`, so a compact query
+// can carry no key, no second value, and no percent-encoded byte.
+const COMPACT_REQUEST_ID_RE = /^[A-Za-z0-9_-]{32,128}$/;
+
 // The lowercase host prefix of each accepted authorization URL. The parser
 // requires the raw URL candidate to start with one of these exact lowercase
 // prefixes before it parses the URL. This rejects a mixed-case host spelling, a
@@ -321,7 +332,9 @@ function hasValidQuery(parsed: URL): boolean {
  * reassembly. It requires the length cap {@link MAX_URL_LENGTH}, an exact
  * lowercase host prefix, no API-key prefix in the raw candidate, the `https:`
  * protocol, empty userinfo, empty port, no fragment, one of the two accepted
- * origin-and-path pairs, and a valid query.
+ * origin-and-path pairs, and a valid query. The query is either the keyed query
+ * that {@link hasValidQuery} accepts, or, on {@link SETUP_TOKEN_COMPACT_AUTH_URL}
+ * only, the compact request id that {@link isCompactAuthQuery} accepts.
  */
 function validateAuthUrl(candidate: string): string | null {
   if (candidate.length > MAX_URL_LENGTH) return null;
@@ -338,8 +351,17 @@ function validateAuthUrl(candidate: string): string | null {
   if (parsed.port !== "" || parsed.hash !== "") return null;
   const pair = `${parsed.origin}${parsed.pathname}`;
   if (!SETUP_TOKEN_AUTH_URLS.includes(pair as (typeof SETUP_TOKEN_AUTH_URLS)[number])) return null;
+  if (pair === SETUP_TOKEN_COMPACT_AUTH_URL && isCompactAuthQuery(parsed)) return candidate;
   if (!hasValidQuery(parsed)) return null;
   return candidate;
+}
+
+/**
+ * Returns true when the whole query of `parsed` is one compact request id that
+ * matches {@link COMPACT_REQUEST_ID_RE}. The caller checks the origin and path.
+ */
+function isCompactAuthQuery(parsed: URL): boolean {
+  return parsed.search.startsWith("?") && COMPACT_REQUEST_ID_RE.test(parsed.search.slice(1));
 }
 
 /**
@@ -459,9 +481,16 @@ export function parseSetupTokenPrompt(text: string): SetupTokenPrompt | null {
 // prints a token that starts with this exact prefix. The opaque tail follows.
 export const SETUP_TOKEN_PREFIX = "sk-ant-oat01-";
 
-// The line that introduces the token. The success screen prints this exact line
-// right before the token block. The token parser binds the token to this anchor.
+// The line that introduces the token. The success screen prints this line right
+// before the token block. The token parser binds the token to this anchor.
+// `claude` 2.1.331 renders the validity from the token expiry, so the parser
+// matches {@link SETUP_TOKEN_BEFORE_ANCHOR_RE}; this constant is the form that
+// earlier versions printed and that a one-year token still prints.
 export const SETUP_TOKEN_BEFORE_ANCHOR = "Your OAuth token (valid for 1 year):";
+
+// The before-anchor with any short validity text: letters, digits, spaces,
+// commas, and periods only, so no token-shaped value can sit in the anchor.
+const SETUP_TOKEN_BEFORE_ANCHOR_RE = /^Your OAuth token \(valid for [A-Za-z0-9][A-Za-z0-9 ,.]{0,39}\):$/;
 
 // The line that follows the token. The success screen prints this exact line
 // right after the token block. The token parser binds the token to this anchor.
@@ -481,14 +510,16 @@ const TOKEN_FRAGMENT_RE = /^[A-Za-z0-9_-]+$/;
 const FULL_TOKEN_RE = /^sk-ant-oat01-[A-Za-z0-9_-]{20,}$/;
 
 /**
- * Returns the index of the one line that equals `anchor` after a trim. Returns
- * null when no line matches. Returns null when more than one line matches, so a
- * duplicate success block fails closed.
+ * Returns the index of the one line that matches `anchor` after a trim: equal to
+ * a string anchor, or a full match of a pattern anchor. Returns null when no line
+ * matches. Returns null when more than one line matches, so a duplicate success
+ * block fails closed.
  */
-function singleAnchorIndex(lines: string[], anchor: string): number | null {
+function singleAnchorIndex(lines: string[], anchor: string | RegExp): number | null {
   let found: number | null = null;
   for (let i = 0; i < lines.length; i += 1) {
-    if (lines[i].trim() !== anchor) continue;
+    const trimmed = lines[i].trim();
+    if (typeof anchor === "string" ? trimmed !== anchor : !anchor.test(trimmed)) continue;
     if (found !== null) return null;
     found = i;
   }
@@ -527,7 +558,7 @@ export function parseSetupTokenCredential(text: string): string | null {
   const normalized = clean.replace(/\r\n|\r/g, "\n");
   const lines = normalized.split("\n");
 
-  const beforeIndex = singleAnchorIndex(lines, SETUP_TOKEN_BEFORE_ANCHOR);
+  const beforeIndex = singleAnchorIndex(lines, SETUP_TOKEN_BEFORE_ANCHOR_RE);
   const afterIndex = singleAnchorIndex(lines, SETUP_TOKEN_AFTER_ANCHOR);
   if (beforeIndex === null || afterIndex === null) return null;
   if (afterIndex <= beforeIndex) return null;

@@ -153,3 +153,43 @@ EMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&redirect_uri=https%3A%2
 Fcallback&response_type=code&scope=user%3Ainference&state=Xy7Kd2Pq9Rn4Vb8Lf1Mw6Zc3Hj0Tg5Us
 Paste code here if prompted >
 ```
+
+## Re-characterization on Claude Code 2.1.331 (2026-12-01)
+
+- Re-characterized: 2026-12-01
+- Claude Code: `2.1.331` (native `claude.exe` from the npm package)
+- Environment: real pseudo-terminal on Linux, headless, `BROWSER=true`, empty
+  `CLAUDE_CONFIG_DIR`. Prompt phase only; no login was completed and no token
+  was minted. Captured at 80 and 500 columns; the URL was the same length.
+- Safety: no real authorization URL, request id, browser code, or token is
+  recorded here.
+
+Prompt screen (normalized; each word sits at a CHA column, no literal spaces):
+
+```text
+Welcome to Claude Code v2.1.331
+This will guide you through long-lived (1-year) auth token setup for your
+Claude account. Claude subscription required.
+Browser didn't open? Use the URL below to sign in (c to copy)
+https://claude.ai/oauth/authorize?<REDACTED_43_CHAR_REQUEST_ID>
+Paste code here if prompted
+```
+
+Authorization URL shape:
+
+- Origin `https://claude.ai`, path `/oauth/authorize`, no fragment.
+- **Compact query**: the whole query is one opaque base64url request id (43
+  characters in the capture), with no keys. None of `client_id`, `code`,
+  `code_challenge`, `code_challenge_method`, `redirect_uri`, `response_type`,
+  `scope`, or `state` appear.
+- Emitted as an OSC 8 hyperlink with an `id=` parameter and BEL terminators; the
+  URI field and the display text are the same 77-character URL.
+- The prompt line has no trailing `>` caret; an input box follows it.
+
+The parser accepts this compact query only on `https://claude.ai/oauth/authorize`
+(`SETUP_TOKEN_COMPACT_AUTH_URL`), as 32 to 128 characters of `[A-Za-z0-9_-]`.
+
+Success screen (read from the 2.1.331 binary, not from a live login): the
+before-anchor renders the validity from the token expiry,
+`Your OAuth token (valid for <duration>):`, so the token parser matches it as a
+pattern instead of the exact `1 year` text. The after-anchor line is unchanged.

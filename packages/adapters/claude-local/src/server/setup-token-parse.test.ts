@@ -762,3 +762,126 @@ describe("parseSetupTokenCredential", () => {
     expect(fixture).toContain(SETUP_TOKEN_PREFIX);
   });
 });
+
+// `claude` 2.1.331 prints a compact authorization URL: the `claude.ai` path with
+// one opaque request id as the whole query. The id below is synthetic.
+const COMPACT_REQUEST_ID = "Qw3rTy7Uio_Pas9Dfg-Hjk2Lzx5Cvb8Nm1Qaz4Wsx6E";
+const COMPACT_URL = `https://claude.ai/oauth/authorize?${COMPACT_REQUEST_ID}`;
+
+// Builds the 2.1.331 prompt screen the way the live PTY rendered it: words laid
+// out with CHA sequences, an OSC 8 hyperlink with an `id` parameter and BEL
+// terminators, blank rows between the blocks, and the input box after the prompt.
+function compactPromptScreen(url: string): string {
+  const ESC = "\x1b";
+  const BEL = "\x07";
+  return [
+    `${ESC}[2G${chaSpaced(["Welcome", "to", "Claude", "Code", "v2.1.331"])}`,
+    "",
+    `${ESC}]11;?${BEL}${ESC}[c${ESC}[2G${chaSpaced([
+      "Browser", "didn't", "open?", "Use", "the", "URL", "below", "to", "sign", "in", "(c", "to", "copy)",
+    ])}`,
+    "",
+    "",
+    "",
+    `${ESC}]8;id=1t8e21e;${url}${BEL}${url}${ESC}]8;;${BEL}`,
+    "",
+    "",
+    "",
+    `${ESC}[2G${chaSpaced(["Paste", "code", "here", "if", "prompted"])}`,
+    "",
+    `${ESC}[2G╭──────────╮`,
+    `${ESC}[2G│${ESC}[4G${ESC}[7m ${ESC}[13G${ESC}[27m│`,
+    `${ESC}[2G╰──────────╯`,
+  ].join("\n");
+}
+
+describe("parseSetupTokenPrompt with the 2.1.331 compact URL", () => {
+  it("returns the compact URL from the live 2.1.331 screen shape", () => {
+    expect(COMPACT_REQUEST_ID).toHaveLength(43);
+    expect(parseSetupTokenPrompt(compactPromptScreen(COMPACT_URL))).toEqual({
+      url: COMPACT_URL,
+      prompt: SETUP_TOKEN_PROMPT,
+    });
+  });
+
+  it("returns the compact URL from plain-text output", () => {
+    expect(parseSetupTokenPrompt(completeOutput(COMPACT_URL))?.url).toBe(COMPACT_URL);
+  });
+
+  it("returns the whole compact URL from a hard wrap, or fails closed", () => {
+    // A row that already holds the path and 32 id characters validates on its
+    // own, so at those widths the parser cannot tell a wrap from an unwrapped
+    // URL and fails closed. It never returns a truncated URL.
+    const firstRowValidFrom = "https://claude.ai/oauth/authorize?".length + 32;
+    for (let width = 40; width <= 120; width += 1) {
+      const result = parseSetupTokenPrompt(completeOutput(hardWrap(COMPACT_URL, width)));
+      if (width >= firstRowValidFrom && width < COMPACT_URL.length) {
+        expect(result, `width ${width}`).toBeNull();
+      } else {
+        expect(result?.url, `width ${width}`).toBe(COMPACT_URL);
+      }
+    }
+  });
+
+  it("rejects a compact query on the claude.com path", () => {
+    const url = `https://claude.com/cai/oauth/authorize?${COMPACT_REQUEST_ID}`;
+    expect(parseSetupTokenPrompt(completeOutput(url))).toBeNull();
+  });
+
+  it("rejects a compact request id that is too short or too long", () => {
+    for (const id of ["Ab3", "A".repeat(31), "A".repeat(129)]) {
+      expect(parseSetupTokenPrompt(completeOutput(`https://claude.ai/oauth/authorize?${id}`))).toBeNull();
+    }
+  });
+
+  it("rejects a compact query with key, encoded, or secret-shaped content", () => {
+    for (const query of [
+      `id=${COMPACT_REQUEST_ID}`,
+      `${COMPACT_REQUEST_ID}&x`,
+      `${COMPACT_REQUEST_ID}%2D`,
+      `sk-ant-${COMPACT_REQUEST_ID}`,
+    ]) {
+      expect(parseSetupTokenPrompt(completeOutput(`https://claude.ai/oauth/authorize?${query}`)), query).toBeNull();
+    }
+  });
+
+  it("rejects a compact URL with a fragment, a port, or userinfo", () => {
+    for (const url of [
+      `${COMPACT_URL}#frag`,
+      `https://claude.ai:443/oauth/authorize?${COMPACT_REQUEST_ID}`,
+      `https://user@claude.ai/oauth/authorize?${COMPACT_REQUEST_ID}`,
+    ]) {
+      expect(parseSetupTokenPrompt(completeOutput(url)), url).toBeNull();
+    }
+  });
+});
+
+describe("parseSetupTokenCredential with the 2.1.331 success screen", () => {
+  // 2.1.331 renders the validity from the token expiry, so the duration text
+  // can differ from "1 year". Each word sits at a CHA column.
+  function successWithValidity(validityWords: string[]): string {
+    return [
+      "✓ Long-lived authentication token created successfully!",
+      "",
+      `\x1b[2G${chaSpaced(["Your", "OAuth", "token", "(valid", "for", ...validityWords.slice(0, -1), `${validityWords.at(-1)}):`])}`,
+      "",
+      FULL_TOKEN,
+      "",
+      SETUP_TOKEN_AFTER_ANCHOR,
+    ].join("\n");
+  }
+
+  it("binds the token when the validity reads 1 year", () => {
+    expect(parseSetupTokenCredential(successWithValidity(["1", "year"]))).toBe(FULL_TOKEN);
+  });
+
+  it("binds the token when the validity is another duration", () => {
+    expect(parseSetupTokenCredential(successWithValidity(["365", "days"]))).toBe(FULL_TOKEN);
+    expect(parseSetupTokenCredential(successWithValidity(["11", "months,", "29", "days"]))).toBe(FULL_TOKEN);
+  });
+
+  it("rejects a before-anchor whose validity holds unexpected content", () => {
+    expect(parseSetupTokenCredential(successWithValidity(["sk-ant-oat01-AAAAAAAAAAAAAAAAAAAAAAAA"]))).toBeNull();
+    expect(parseSetupTokenCredential(successWithValidity([""]))).toBeNull();
+  });
+});
