@@ -1,6 +1,6 @@
 import { instanceSettingsService } from "../../../services/instance-settings.js";
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "@paperclipai/db";
 import {
@@ -344,6 +344,56 @@ describeEmbeddedPostgres("wake-queue postgres adapter", () => {
     });
     expect((await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, wakeId)))[0].status).toBe("deferred_issue_execution");
     expect(await db.select().from(issueRecoveryActions).where(eq(issueRecoveryActions.sourceIssueId, issueId))).toHaveLength(0);
+  });
+
+  it("runs the new assignee's parked wake after an agent handed its task off from its own legacy run", async () => {
+    const companyId = await seedCompany();
+    const agentId = await seedAgent({ companyId, name: "OutgoingOwner" });
+    const nextAgentId = await seedAgent({ companyId, name: "NextOwner" });
+    // The outgoing agent reassigned the task from inside its own run. The
+    // request stopped that run first, so the new owner's assignment wake was
+    // parked while the outgoing process was still exiting.
+    const issueId = await seedIssue({ companyId, assigneeAgentId: nextAgentId, status: "todo" });
+    const runId = await seedRun({ companyId, agentId, status: "cancelled", errorCode: "issue_reassigned",
+      contextSnapshot: { issueId } });
+    await db.update(heartbeatRuns).set({ startedAt: new Date(Date.now() - 60_000), finishedAt: new Date(), resultJson: {
+      reassignmentStopConfirmed: true,
+      executionCancellation: { state: "acknowledged", acknowledgedAt: new Date().toISOString() },
+    } }).where(eq(heartbeatRuns.id, runId));
+    const [handoffNote] = await db.insert(issueComments).values({ companyId, issueId, authorType: "agent",
+      authorAgentId: agentId, createdByRunId: runId, body: "Handing this task to NextOwner." }).returning();
+    const outgoingWakeId = await seedDeferredWake({ companyId, agentId, issueId });
+    const assignmentWakeId = await seedDeferredWake({ companyId, agentId: nextAgentId, issueId,
+      requestedByActorType: "agent", requestedByActorId: agentId,
+      payload: { commentId: handoffNote.id, mutation: "update", interruptedRunId: runId,
+        executionWait: { reason: "execution_recovery", recoveryActionId: null },
+        _paperclipWakeContext: { issueId, wakeReason: "issue_assigned", wakeCommentIds: [handoffNote.id] } } });
+    await db.update(agentWakeupRequests).set({ source: "assignment", reason: "issue_assigned" })
+      .where(eq(agentWakeupRequests.id, assignmentWakeId));
+    const release = createReleaseIssueExecution({ issueLock: createPostgresWakeQueueAdapter(db, stubDeps),
+      recovery: { escalateStrandedAssignedIssue: async () => { throw new Error("must not escalate a stopped run"); },
+        escalateStrandedRecoveryIssueInPlace: async () => { throw new Error("must not escalate a stopped run"); } },
+    });
+
+    const result = await release({ companyId, runId, now: new Date() });
+
+    expect(result.outcome.kind).toBe("promoted");
+    const successors = await db.select().from(heartbeatRuns).where(and(eq(heartbeatRuns.companyId, companyId),
+      eq(heartbeatRuns.agentId, nextAgentId)));
+    expect(successors).toHaveLength(1);
+    expect((await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, assignmentWakeId)))[0])
+      .toMatchObject({ status: "queued", runId: successors[0]!.id });
+    // The stopped agent's own queued work is still not promoted by its Stop.
+    expect((await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, outgoingWakeId)))[0].status)
+      .toBe("deferred_issue_execution");
+    expect(await db.select().from(heartbeatRuns).where(and(eq(heartbeatRuns.companyId, companyId),
+      eq(heartbeatRuns.agentId, agentId)))).toHaveLength(1);
+    expect(await db.select().from(issueRecoveryActions).where(eq(issueRecoveryActions.sourceIssueId, issueId))).toHaveLength(0);
+
+    // A second release (for example the next recovery sweep) must not queue a second run.
+    await release({ companyId, runId, now: new Date() });
+    expect(await db.select().from(heartbeatRuns).where(and(eq(heartbeatRuns.companyId, companyId),
+      eq(heartbeatRuns.agentId, nextAgentId)))).toHaveLength(1);
   });
 
   it.each(["in_progress", "blocked"])("preserves recovery ownership and queued messages when a native task fails from %s", async (status) => {
