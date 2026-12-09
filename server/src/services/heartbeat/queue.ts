@@ -323,6 +323,10 @@ export function shouldQueueFollowupForRunningIssueWake(input: {
   ) {
     return true;
   }
+  // An owner decision answered while the origin agent's turn is running is
+  // new input too: that turn has already read the decision state, so merging
+  // the continuation into it would leave the answer unread.
+  if (isDecisionContinuationWake(input.contextSnapshot)) return true;
   const wakeReason = readNonEmptyString(input.contextSnapshot?.wakeReason);
   if (wakeReason === "issue_children_completed" && (
     input.contextSnapshot?.onboardingCompletion === true ||
