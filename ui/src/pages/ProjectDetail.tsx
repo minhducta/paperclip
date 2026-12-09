@@ -219,7 +219,9 @@ function ProjectIssuesList({ projectId, companyId }: { projectId: string; compan
 
   const { data: issues, isLoading, error } = useQuery({
     queryKey: queryKeys.issues.listByProject(companyId, projectId),
-    queryFn: () => issuesApi.list(companyId, { projectId }),
+    // Fetch every page: a single list call stops at the server default limit (500),
+    // ordered by priority, so lower-priority tasks in large projects never showed up.
+    queryFn: () => issuesApi.listAll(companyId, { projectId }),
     enabled: !!companyId,
   });
   const liveIssueIds = useMemo(() => collectLiveIssueIds(liveRuns, issues), [issues, liveRuns]);

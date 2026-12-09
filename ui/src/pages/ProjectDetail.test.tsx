@@ -18,6 +18,7 @@ const mockProjectsApi = vi.hoisted(() => ({
 }));
 const mockIssuesApi = vi.hoisted(() => ({
   list: vi.fn(),
+  listAll: vi.fn(),
   update: vi.fn(),
 }));
 const mockAgentsApi = vi.hoisted(() => ({ list: vi.fn() }));
@@ -194,6 +195,7 @@ describe("ProjectDetail", () => {
     mockProjectsApi.get.mockResolvedValue(project());
     mockProjectsApi.list.mockResolvedValue([project()]);
     mockIssuesApi.list.mockResolvedValue([]);
+    mockIssuesApi.listAll.mockResolvedValue([]);
     mockAgentsApi.list.mockResolvedValue([]);
     mockHeartbeatsApi.liveRunsForCompany.mockResolvedValue([]);
     mockBudgetsApi.overview.mockResolvedValue({ policies: [] });
@@ -316,6 +318,29 @@ describe("ProjectDetail", () => {
     const props = mockIssuesList.mock.calls.at(-1)?.[0];
     expect(props).toEqual(expect.objectContaining({ projectId: "project-1" }));
     expect(props).not.toHaveProperty("projectTimelineHref");
+  });
+
+  it("loads every project task page so tasks past the server default limit stay visible", async () => {
+    mockLocation.pathname = "/projects/project-1/issues";
+    const allTasks = Array.from({ length: 501 }, (_, index) => ({ id: `task-${index}`, projectId: "project-1" }));
+    mockIssuesApi.listAll.mockResolvedValue(allTasks);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ProjectDetail />
+        </QueryClientProvider>,
+      );
+    });
+    await settle();
+
+    expect(mockIssuesApi.listAll).toHaveBeenCalledWith("company-1", { projectId: "project-1" });
+    expect(mockIssuesApi.list).not.toHaveBeenCalledWith("company-1", { projectId: "project-1" });
+    const props = mockIssuesList.mock.calls.at(-1)?.[0] as { issues: unknown[] } | undefined;
+    expect(props?.issues).toHaveLength(501);
+    queryClient.clear();
   });
 
   describe("plugin detail-tab deep links", () => {
