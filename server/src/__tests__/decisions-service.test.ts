@@ -673,6 +673,29 @@ describePg("decisionService", () => {
     expect(wakes).toEqual([{ companyId, agentId, issueId: originIssueId, decisionId: created.id, outcome: "decided" }]);
   });
 
+  it("records a custom response without running option effects and wakes the origin agent", async () => {
+    const created = await createCommentDecision();
+    const result = await service().answerCustom(created.id, decidedByUserId, boardActor(), "  Ask the vendor first  ");
+
+    expect(result).toMatchObject({ status: "decided", executionStatus: "succeeded", chosenOptionId: "custom_response",
+      inputValues: { customResponse: "Ask the vendor first" } });
+    expect(await db.select().from(issueComments)).toHaveLength(0);
+    expect(await db.select().from(decisionEffectExecutions)).toHaveLength(0);
+    expect(wakes).toEqual([{ companyId, agentId, issueId: originIssueId, decisionId: created.id, outcome: "decided" }]);
+
+    // Replaying the same answer is idempotent; a different answer conflicts.
+    await expect(service().answerCustom(created.id, decidedByUserId, boardActor(), "Ask the vendor first")).resolves.toMatchObject({ chosenOptionId: "custom_response" });
+    await expect(service().answerCustom(created.id, decidedByUserId, boardActor(), "Something else")).rejects.toMatchObject({ status: 409 });
+    await expect(service().decide({ id: created.id, optionId: "yes", decidedByUserId, userActor: boardActor() })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("rejects an empty custom response and one after the deadline", async () => {
+    const created = await createCommentDecision("lenient", { expiresAt: nearFutureExpiry() });
+    await expect(service().answerCustom(created.id, decidedByUserId, boardActor(), "   ")).rejects.toMatchObject({ status: 422 });
+    await expireDecisionNow(created.id);
+    await expect(service().answerCustom(created.id, decidedByUserId, boardActor(), "Too late")).rejects.toMatchObject({ status: 409 });
+  });
+
   it("wakes the origin agent after a direct dismissal", async () => {
     const created = await createCommentDecision();
     const result = await service().dismiss(created.id, decidedByUserId, boardActor(), "No");

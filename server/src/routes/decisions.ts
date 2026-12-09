@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Db } from "@paperclipai/db";
 import {
   createDecisionArchiveProposalSchema,
+  DECISION_CUSTOM_RESPONSE_MAX_LENGTH,
   decisionInputsSchema,
   decisionOptionsSchema,
   type AttentionArchiveManifestEntry,
@@ -33,6 +34,7 @@ const createSchema = z.object({
 const bundleSchema = z.object({ title: z.string().trim().min(1).max(500), summary: z.string().max(100_000), decisions: z.array(createSchema).min(1).max(50) }).strict();
 const decideSchema = z.object({ optionId: z.string().trim().min(1).max(120), inputValues: z.record(z.string(), z.string().max(20_000)).optional(), idempotencyKey: z.string().trim().min(1).max(500).nullable().optional() }).strict();
 const dismissSchema = z.object({ reason: z.string().max(20_000).nullable().optional() }).strict();
+const customResponseSchema = z.object({ response: z.string().trim().min(1).max(DECISION_CUSTOM_RESPONSE_MAX_LENGTH) }).strict();
 const statsQuerySchema = z.object({
   groupBy: z.literal("ruleKey"),
   originAgentId: z.string().guid().optional(),
@@ -189,6 +191,12 @@ export function decisionRoutes(db: Db, options: DecisionServiceOptions) {
     const decision = await getAccessibleResource(req, res, svc.get(req.params.id as string), "Decision not found");
     if (!decision) return;
     res.json(await svc.dismiss(decision.id, userId, req.actor, req.body.reason));
+  });
+  router.post("/decisions/:id/custom-response", validate(customResponseSchema), async (req, res) => {
+    const userId = boardUserId(req);
+    const decision = await getAccessibleResource(req, res, svc.get(req.params.id as string), "Decision not found");
+    if (!decision) return;
+    res.json(await svc.answerCustom(decision.id, userId, req.actor, req.body.response));
   });
   router.post("/decisions/:id/cancel", async (req, res) => {
     assertBoardOrAgent(req);

@@ -163,6 +163,14 @@ export function DecisionResolver({ companyId, decisionId, originIssue, agentMap,
     },
   });
 
+  const customResponseMutation = useMutation({
+    mutationFn: (response: string) => decisionsApi.customResponse(decisionId, response),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.decisions.detail(decisionId), data);
+      invalidate();
+    },
+  });
+
   if (detail.isLoading) {
     return (
       <div className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
@@ -179,10 +187,11 @@ export function DecisionResolver({ companyId, decisionId, originIssue, agentMap,
     );
   }
 
-  const busy = decideMutation.isPending || dismissMutation.isPending;
+  const busy = decideMutation.isPending || dismissMutation.isPending || customResponseMutation.isPending;
   const errorMessage =
     (decideMutation.error instanceof Error && decideMutation.error.message) ||
     (dismissMutation.error instanceof Error && dismissMutation.error.message) ||
+    (customResponseMutation.error instanceof Error && customResponseMutation.error.message) ||
     null;
 
   return (
@@ -208,6 +217,7 @@ export function DecisionResolver({ companyId, decisionId, originIssue, agentMap,
       errorMessage={errorMessage}
       onDecide={(optionId, inputValues) => decideMutation.mutate({ optionId, inputValues, idempotencyKey: crypto.randomUUID() })}
       onDismiss={(reason) => dismissMutation.mutate(reason)}
+      onCustomResponse={(response) => customResponseMutation.mutate(response)}
     />
   );
 }

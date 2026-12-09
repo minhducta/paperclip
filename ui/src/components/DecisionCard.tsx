@@ -11,7 +11,14 @@ import {
   ShieldAlert,
   XCircle,
 } from "lucide-react";
-import { decisionEffectTargetIssueIds, type DecisionEffect, type DecisionOption } from "@paperclipai/shared";
+import {
+  DECISION_CUSTOM_RESPONSE_INPUT_ID,
+  DECISION_CUSTOM_RESPONSE_MAX_LENGTH,
+  DECISION_CUSTOM_RESPONSE_OPTION_ID,
+  decisionEffectTargetIssueIds,
+  type DecisionEffect,
+  type DecisionOption,
+} from "@paperclipai/shared";
 import type {
   Decision,
   DecisionEffectExecution,
@@ -58,6 +65,8 @@ export interface DecisionCardProps {
   errorMessage?: string | null;
   onDecide?: (optionId: string, inputValues: Record<string, string>) => void;
   onDismiss?: (reason?: string) => void;
+  /** Answer in the board's own words instead of a proposed option. */
+  onCustomResponse?: (response: string) => void;
   className?: string;
 }
 
@@ -237,15 +246,19 @@ export function DecisionCard({
   errorMessage,
   onDecide,
   onDismiss,
+  onCustomResponse,
   className,
 }: DecisionCardProps) {
   const [inputValues, setInputValues] = useState<Record<string, string>>({});
+  const [customResponse, setCustomResponse] = useState("");
   const [confirmOptionId, setConfirmOptionId] = useState<string | null>(null);
   const [confirmText, setConfirmText] = useState("");
 
   const open = decision.status === "open";
   const dismissed =
     decision.chosenOptionId === "dismissed" || (decision.metadata as { dismissed?: boolean } | null)?.dismissed === true;
+  const answeredInOwnWords = decision.chosenOptionId === DECISION_CUSTOM_RESPONSE_OPTION_ID;
+  const ownWordsAnswer = (decision.inputValues ?? {})[DECISION_CUSTOM_RESPONSE_INPUT_ID] ?? "";
   const snapshots = (decision.targetSnapshots ?? {}) as Record<string, DecisionTargetSnapshot>;
 
   const staleTargetIds = useMemo(
@@ -558,6 +571,35 @@ export function DecisionCard({
             );
           })}
 
+          {/* Free-text answer: the board replies in its own words; no option effect runs. */}
+          {onCustomResponse && (
+            <div className="space-y-2 rounded-sm border border-border/70 px-4 py-3">
+              <label className="block">
+                <span className="text-xs font-medium text-muted-foreground">Other answer (in your own words)</span>
+                <Textarea
+                  value={customResponse}
+                  onChange={(event) => setCustomResponse(event.target.value)}
+                  placeholder="None of the options fit? Write what you want instead."
+                  maxLength={DECISION_CUSTOM_RESPONSE_MAX_LENGTH}
+                  aria-label="Other answer"
+                  className="mt-1 min-h-16 bg-background text-sm"
+                />
+              </label>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">No option effect runs. The proposer is woken with your text.</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || !customResponse.trim()}
+                  onClick={() => onCustomResponse(customResponse.trim())}
+                >
+                  {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Send answer
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Always-present zero-effect Dismiss (telemetered "no", distinct from expiry) */}
           {!decision.options.some((option) => option.effects.length === 0) && (
             <div className="flex items-center justify-between gap-2 pt-1">
@@ -599,7 +641,13 @@ export function DecisionCard({
               Dismissed — no effects were run.
             </p>
           )}
-          {decision.status === "decided" && !dismissed && (executions ?? []).length > 0 && (
+          {decision.status === "decided" && answeredInOwnWords && (
+            <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              <div className="font-medium text-foreground">Answered in your own words — no option effects were run.</div>
+              <p className="mt-1 whitespace-pre-wrap text-sm text-foreground/90">{ownWordsAnswer}</p>
+            </div>
+          )}
+          {decision.status === "decided" && !dismissed && !answeredInOwnWords && (executions ?? []).length > 0 && (
             <>
               <ul className="space-y-1.5">
                 {(executions ?? []).map((execution) => {

@@ -110,5 +110,7 @@ export const decisionsApi = {
     api.post<DecisionOutcome>(`/decisions/${id}/decide`, input),
   dismiss: (id: string, reason?: string | null) =>
     api.post<DecisionOutcome>(`/decisions/${id}/dismiss`, reason ? { reason } : {}),
+  customResponse: (id: string, response: string) =>
+    api.post<DecisionOutcome>(`/decisions/${id}/custom-response`, { response }),
   cancel: (id: string) => api.post<Decision>(`/decisions/${id}/cancel`, {}),
 };

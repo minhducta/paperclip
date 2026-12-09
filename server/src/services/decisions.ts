@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gt, gte, inArray, lte, or, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { companyMemberships, decisionBundles, decisionEffectExecutions, decisionRetention, decisions, decisionTargetIssues, heartbeatRuns, issueRelations, issues } from "@paperclipai/db";
-import { ATTENTION_SOURCE_KINDS, decisionEffectTargetIssueIds } from "@paperclipai/shared";
+import {
+  ATTENTION_SOURCE_KINDS,
+  DECISION_CUSTOM_RESPONSE_INPUT_ID,
+  DECISION_CUSTOM_RESPONSE_OPTION_ID,
+  decisionEffectTargetIssueIds,
+} from "@paperclipai/shared";
 import type { AttentionArchiveManifestEntry, DecisionEffect, DecisionInput, DecisionOption, DecisionStatsCounts, DecisionStatsResponse } from "@paperclipai/shared";
 import { conflict, forbidden, notFound, tooManyRequests, unprocessable } from "../errors.js";
 import { authorizationService, type AuthorizationActor } from "./authorization.js";
@@ -728,6 +733,35 @@ export function decisionService(db: Db, options: DecisionServiceOptions) {
     return outcome(id);
   }
 
+  /**
+   * The board answers in its own words instead of choosing a proposed option.
+   * Like a dismissal, no option effect runs; unlike one, it counts as an
+   * answer and the text reaches the proposer through the normal continuation.
+   */
+  async function answerCustom(id: string, userId: string, userActor: AuthorizationActor, response: string) {
+    const text = response.trim();
+    if (!text) throw unprocessable("Custom response is required");
+    const current = await get(id); if (!current) throw notFound("Decision not found");
+    if (!verifyDecisionSpec(spec({ id: current.id, options: current.options, targetSnapshots: current.targetSnapshots as Record<string, Snapshot> }), current.signedSpec)) throw forbidden("Decision signature verification failed");
+    if (current.status === "decided" && current.chosenOptionId === DECISION_CUSTOM_RESPONSE_OPTION_ID &&
+      current.decidedByUserId === userId && (current.inputValues ?? {})[DECISION_CUSTOM_RESPONSE_INPUT_ID] === text) {
+      return resumeDecision(current, userActor);
+    }
+    if (current.status !== "open") throw conflict("decision_already_resolved", { code: "decision_already_resolved" });
+    if (current.expiresAt <= new Date()) throw conflict("decision_expired", { code: "decision_expired" });
+    const [updated] = await db.update(decisions).set({ status: "decided", executionStatus: "succeeded",
+      chosenOptionId: DECISION_CUSTOM_RESPONSE_OPTION_ID, inputValues: { [DECISION_CUSTOM_RESPONSE_INPUT_ID]: text },
+      decidedByUserId: userId, decidedAt: new Date(), updatedAt: new Date(), metadata: { ...current.metadata, customResponse: true,
+        ...(current.continuationPolicy === "wake_origin_agent" ? { continuationPending: true } : {}) } })
+      .where(and(eq(decisions.id, id), eq(decisions.status, "open"))).returning();
+    if (!updated) throw conflict("decision_already_resolved", { code: "decision_already_resolved" });
+    await logActivity(db, { companyId: updated.companyId, actorType: "system", actorId: "decision-executor", agentId: updated.originAgentId,
+      runId: updated.originRunId, responsibleUserIdOverride: userId, action: "decision.custom_response", entityType: "decision", entityId: updated.id,
+      details: { chosenOptionId: DECISION_CUSTOM_RESPONSE_OPTION_ID, decidedByUserId: userId, responseLength: text.length } });
+    await deliverContinuation(updated, "decided");
+    return outcome(id);
+  }
+
   async function createBundle(input: { companyId: string; actor: AuthorizationActor; agentId: string; runId: string; title: string; summary: string;
     decisions: Array<Omit<Parameters<typeof create>[0], "companyId" | "actor" | "agentId" | "runId" | "bundleId">> }) {
     return db.transaction(async (tx) => { const provenance = await origin(input.companyId, input.agentId, input.runId);
@@ -800,5 +834,5 @@ export function decisionService(db: Db, options: DecisionServiceOptions) {
     return { expired, resumed };
   }
 
-  return { create, createBundle, get, list, stats, outcome, decide, cancel, dismiss, sweepExpired };
+  return { create, createBundle, get, list, stats, outcome, decide, cancel, dismiss, answerCustom, sweepExpired };
 }

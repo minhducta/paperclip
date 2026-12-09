@@ -199,6 +199,44 @@ describe("DecisionCard", () => {
     expect(onDismiss).toHaveBeenCalled();
   });
 
+  it("sends a free-text answer instead of a proposed option", async () => {
+    const onCustomResponse = vi.fn();
+    const onDecide = vi.fn();
+    const el = render({ onCustomResponse, onDecide });
+    const send = [...el.querySelectorAll("button")].find((b) => b.textContent?.includes("Send answer"))!;
+    expect(send.disabled).toBe(true);
+    const textarea = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Other answer"]')!;
+    await act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(textarea, "  Keep it open one more week  ");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    clickButtonWithText(el, "Send answer");
+    expect(onCustomResponse).toHaveBeenCalledWith("Keep it open one more week");
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it("hides the free-text answer box when no handler is wired", () => {
+    const el = render({});
+    expect(el.querySelector('textarea[aria-label="Other answer"]')).toBeNull();
+  });
+
+  it("shows the board's own-words answer on a decided decision", () => {
+    const el = render({
+      decision: mkDecision({
+        status: "decided",
+        executionStatus: "succeeded",
+        chosenOptionId: "custom_response",
+        inputValues: { customResponse: "Ask the vendor first" },
+        decidedAt: "2026-07-22T10:00:00Z",
+      }),
+      onCustomResponse: vi.fn(),
+    });
+    expect(el.textContent).toContain("Answered in your own words");
+    expect(el.textContent).toContain("Ask the vendor first");
+    expect(el.querySelector('textarea[aria-label="Other answer"]')).toBeNull();
+  });
+
   it("warns and disables strict options when a target is stale", () => {
     const el = render({
       targetChanged: { "issue-target": true },

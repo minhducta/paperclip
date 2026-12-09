@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ISSUE_STATUSES } from "../constants.js";
+import { DECISION_CUSTOM_RESPONSE_OPTION_ID } from "../types/decision.js";
 
 export const decisionEffectStalenessSchema = z.enum(["strict", "lenient"]);
 export const decisionOptionStyleSchema = z.enum(["default", "primary", "destructive"]);
@@ -121,6 +122,13 @@ export const decisionOptionsSchema = z.array(decisionOptionSchema).min(1).max(8)
       });
     }
     seenIds.add(option.id);
+    if (option.id === DECISION_CUSTOM_RESPONSE_OPTION_ID || option.id === "dismissed") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Decision option id "${option.id}" is reserved`,
+        path: [index, "id"],
+      });
+    }
   }
 });
 

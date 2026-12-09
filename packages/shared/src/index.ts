@@ -62,7 +62,12 @@ export {
   type DecisionSpecInput,
 } from "./validators/decision.js";
 
-export { decisionEffectTargetIssueIds } from "./types/decision.js";
+export {
+  decisionEffectTargetIssueIds,
+  DECISION_CUSTOM_RESPONSE_OPTION_ID,
+  DECISION_CUSTOM_RESPONSE_INPUT_ID,
+  DECISION_CUSTOM_RESPONSE_MAX_LENGTH,
+} from "./types/decision.js";
 
 export type {
   ConnectionAvailabilityState,

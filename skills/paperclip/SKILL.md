@@ -390,7 +390,7 @@ Create a decision from an issue-scoped agent run with `POST /api/companies/{comp
 - `expiresAt` is optional, defaults to seven days, and must be no more than 30 days away.
 - `idempotencyKey` is optional but strongly recommended; reuse is safe only with the same payload.
 - `continuationPolicy` is `none` or `wake_origin_agent`. Use the latter only when resolution or expiry must resume the proposer.
-- Each origin agent may have at most 50 open decisions by default.
+- Each origin agent may have at most 50 open decisions by default. The board can also answer in its own words instead of choosing an option. The decision is then `decided` with `chosenOptionId: "custom_response"` and the text in `inputValues.customResponse`; no option effect runs. Read it with `GET /api/decisions/{decisionId}` on the continuation wake and act on the text. Option ids `custom_response` and `dismissed` are reserved, and you do not need your own "Other" option.
 
 Bundle related cross-issue decisions with `POST /api/companies/{companyId}/decision-bundles`:
 

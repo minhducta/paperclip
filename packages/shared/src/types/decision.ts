@@ -67,6 +67,15 @@ export type DecisionEffect =
   | CancelIssueTreeDecisionEffect
   | ResolveBlockerDecisionEffect;
 
+/**
+ * Reserved `chosenOptionId` for a decision the board answered in its own words
+ * instead of choosing one of the proposed options. No option effect runs; the
+ * text is stored in `inputValues[DECISION_CUSTOM_RESPONSE_INPUT_ID]`.
+ */
+export const DECISION_CUSTOM_RESPONSE_OPTION_ID = "custom_response";
+export const DECISION_CUSTOM_RESPONSE_INPUT_ID = "customResponse";
+export const DECISION_CUSTOM_RESPONSE_MAX_LENGTH = 20_000;
+
 export function decisionEffectTargetIssueIds(effect: DecisionEffect): string[] {
   const ids = new Set([effect.targetIssueId]);
   if (effect.type === "create_issue") {
