@@ -3133,14 +3133,25 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
                 idempotencyKey: opts.idempotencyKey ?? null,
               });
             } else {
+              // A handoff from inside the previous owner's run stops that run,
+              // and its environment lease is released a moment later. A wake
+              // for the new owner admitted in that window must not be lost:
+              // keep what is needed to deliver it again once the lease is
+              // released (see redeliverHandoffWakesAfterLeaseRelease).
+              const handoffRedelivery =
+                executionBlocker.cause === "execution_owner_active" &&
+                executionBlocker.runId && executionBlocker.agentId && executionBlocker.agentId !== agentId &&
+                reason
+                  ? { handoffRedelivery: { blockerRunId: executionBlocker.runId, reason, contextSnapshot: enrichedContextSnapshot } }
+                  : {};
               await recordExecutionWait(tx as unknown as Db, {
-                issueId: issue.id, condition, coalesce: coalesceExecutionWait,
+                issueId: issue.id, condition, coalesce: coalesceExecutionWait && !("handoffRedelivery" in handoffRedelivery),
                 request: {
                   ...durableReceiptFields,
                   companyId: agent.companyId, agentId, source, triggerDetail,
                   reason: "execution_reconciliation_required",
                   error: executionBlocker.nextAction,
-                  payload,
+                  payload: { ...(payload ?? {}), ...handoffRedelivery },
                   requestedByActorType: opts.requestedByActorType ?? null,
                   requestedByActorId: opts.requestedByActorId ?? null,
                   idempotencyKey: opts.idempotencyKey ?? null,

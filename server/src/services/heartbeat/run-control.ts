@@ -380,6 +380,67 @@ export function createHeartbeatRunControl(db: Db, dependencies: HeartbeatRunCont
       );
     }
     await acknowledgeRemoteStop(input.runId, input.companyId);
+    // Only a stopped run can have held up a handoff wake (the handoff itself
+    // cancels it); other terminal runs skip this lookup.
+    if (status === "cancelled") {
+      await redeliverHandoffWakesAfterLeaseRelease(input.runId, input.companyId).catch((err) => {
+        logger.warn({ err, runId: input.runId }, "failed to redeliver handoff wakes after environment lease release");
+      });
+    }
+  }
+
+  /**
+   * A wake for a task's new owner can be admitted while the previous owner's
+   * stopped run still holds its environment lease. Admission then records the
+   * wake as skipped (`execution_reconciliation_required`) with a
+   * `handoffRedelivery` receipt. Once that run's lease is released, deliver
+   * each such wake once more through normal admission, which re-applies every
+   * gate. Only the issue's current assignee is woken, and only while the task
+   * is still open.
+   */
+  async function redeliverHandoffWakesAfterLeaseRelease(runId: string, companyId: string) {
+    const skipped = await db.select().from(agentWakeupRequests).where(and(
+      eq(agentWakeupRequests.companyId, companyId),
+      eq(agentWakeupRequests.status, "skipped"),
+      eq(agentWakeupRequests.reason, "execution_reconciliation_required"),
+      sql`${agentWakeupRequests.payload}->'handoffRedelivery'->>'blockerRunId' = ${runId}`,
+      sql`${agentWakeupRequests.payload}->'handoffRedelivery'->>'deliveredAt' is null`,
+    )).orderBy(asc(agentWakeupRequests.createdAt)).limit(20);
+    const seen = new Set<string>();
+    for (const wake of skipped.reverse()) {
+      const payload = parseObject(wake.payload);
+      const issueId = typeof payload.issueId === "string" ? payload.issueId : null;
+      const redelivery = parseObject(payload.handoffRedelivery);
+      const reason = typeof redelivery.reason === "string" ? redelivery.reason : null;
+      // Claim the receipt first so concurrent releases deliver it at most once.
+      const [claimed] = await db.update(agentWakeupRequests).set({
+        payload: sql`jsonb_set(${agentWakeupRequests.payload}, '{handoffRedelivery,deliveredAt}', to_jsonb(${new Date().toISOString()}::text))`,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(agentWakeupRequests.id, wake.id), eq(agentWakeupRequests.companyId, companyId),
+        sql`${agentWakeupRequests.payload}->'handoffRedelivery'->>'deliveredAt' is null`,
+      )).returning({ id: agentWakeupRequests.id });
+      if (!claimed || !issueId || !reason) continue;
+      const key = `${wake.agentId}:${issueId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const [issue] = await db.select({ assigneeAgentId: issues.assigneeAgentId, status: issues.status }).from(issues)
+        .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
+      if (!issue || issue.assigneeAgentId !== wake.agentId || issue.status === "done" || issue.status === "cancelled") continue;
+      const deliveryPayload: Record<string, unknown> = { ...payload };
+      delete deliveryPayload.handoffRedelivery;
+      delete deliveryPayload.executionWait;
+      await enqueueWakeup(wake.agentId, {
+        source: wake.source as WakeupOptions["source"],
+        triggerDetail: (wake.triggerDetail ?? undefined) as WakeupOptions["triggerDetail"],
+        reason,
+        payload: deliveryPayload,
+        contextSnapshot: { ...parseObject(redelivery.contextSnapshot) },
+        requestedByActorType: (wake.requestedByActorType ?? undefined) as WakeupOptions["requestedByActorType"],
+        requestedByActorId: wake.requestedByActorId ?? undefined,
+        idempotencyKey: `handoff-redelivery:${wake.id}`,
+      });
+    }
   }
 
   async function acknowledgeRemoteStop(runId: string, companyId: string) {
