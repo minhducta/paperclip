@@ -1728,6 +1728,12 @@ export function enrichWakeContextSnapshot(input: {
     contextSnapshot.wakeTriggerDetail = triggerDetail;
   }
   normalizeInteractionContinuationWakeContext(contextSnapshot, payload);
+  const decisionIdFromPayload = readNonEmptyString(payload?.["decisionId"]);
+  if (!readNonEmptyString(contextSnapshot["decisionId"]) && decisionIdFromPayload) {
+    contextSnapshot.decisionId = decisionIdFromPayload;
+    const outcome = readNonEmptyString(payload?.["outcome"]);
+    if (outcome) contextSnapshot.decisionOutcome = outcome;
+  }
 
   return {
     contextSnapshot,

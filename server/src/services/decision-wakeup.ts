@@ -26,6 +26,7 @@ export function createDecisionWakeOriginAgent(
     reason: `decision_${input.outcome}`,
     payload: {
       issueId: input.issueId,
+      ...(input.originIssueId && input.originIssueId !== input.issueId ? { originIssueId: input.originIssueId } : {}),
       decisionId: input.decisionId,
       outcome: input.outcome,
     },

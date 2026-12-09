@@ -22,6 +22,8 @@ export {
   extractWakeCommentIds,
   deriveCommentId,
   allowsIssueInteractionWake,
+  DECISION_CONTINUATION_WAKE_REASONS,
+  isDecisionContinuationWake,
   isResolvedInteractionContinuationWakeContext,
 } from "./domain/wake-context.js";
 export type {

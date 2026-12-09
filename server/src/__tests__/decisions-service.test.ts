@@ -649,6 +649,30 @@ describePg("decisionService", () => {
     expect(await db.select().from(activityLog).where(eq(activityLog.action, "decision.dismissed"))).toHaveLength(0);
   });
 
+  it("redirects the continuation to the nearest open ancestor when the origin issue is closed", async () => {
+    const rootIssueId = randomUUID();
+    const middleIssueId = randomUUID();
+    await db.insert(issues).values([
+      { id: rootIssueId, companyId, title: "Root", status: "blocked", priority: "medium", assigneeAgentId: agentId },
+      { id: middleIssueId, companyId, title: "Middle", status: "cancelled", priority: "medium", parentId: rootIssueId },
+    ]);
+    await db.update(issues).set({ parentId: middleIssueId }).where(eq(issues.id, originIssueId));
+    const created = await createCommentDecision("lenient", { expiresAt: nearFutureExpiry() });
+    await db.update(issues).set({ status: "done" }).where(eq(issues.id, originIssueId));
+    await expireDecisionNow(created.id);
+
+    expect((await service().sweepExpired()).expired).toBe(1);
+    expect(wakes).toEqual([{ companyId, agentId, issueId: rootIssueId, originIssueId, decisionId: created.id, outcome: "expired" }]);
+  });
+
+  it("keeps the origin issue as the continuation target when no ancestor is open", async () => {
+    const created = await createCommentDecision();
+    await db.update(issues).set({ status: "done" }).where(eq(issues.id, originIssueId));
+    await service().dismiss(created.id, decidedByUserId, boardActor(), "No");
+
+    expect(wakes).toEqual([{ companyId, agentId, issueId: originIssueId, decisionId: created.id, outcome: "decided" }]);
+  });
+
   it("wakes the origin agent after a direct dismissal", async () => {
     const created = await createCommentDecision();
     const result = await service().dismiss(created.id, decidedByUserId, boardActor(), "No");

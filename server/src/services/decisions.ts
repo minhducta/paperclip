@@ -16,7 +16,9 @@ import { decisionRetentionService, hashAttentionArchiveManifest } from "./decisi
 
 type Snapshot = { status: string; assigneeAgentId: string | null; assigneeUserId: string | null; updatedAt: string;
   descendantCount?: number; descendantIds?: string[]; childCount?: number; attentionArchive?: unknown };
-type Wake = (input: { companyId: string; agentId: string; issueId: string; decisionId: string; outcome: "decided" | "expired" | "cancelled" }) => Promise<unknown>;
+type Wake = (input: { companyId: string; agentId: string; issueId: string; originIssueId?: string; decisionId: string; outcome: "decided" | "expired" | "cancelled" }) => Promise<unknown>;
+
+const MAX_CONTINUATION_ANCESTOR_DEPTH = 32;
 export type DecisionServiceOptions = { wakeOriginAgent: Wake };
 const DAY = 86_400_000;
 
@@ -609,6 +611,21 @@ export function decisionService(db: Db, options: DecisionServiceOptions) {
     return outcome(decision.id);
   }
 
+  // A run on a closed issue is cancelled before it starts, so a continuation
+  // aimed at a closed origin would be lost. Wake the agent on the nearest open
+  // ancestor instead (usually the root task), or on the origin if none is open.
+  async function resolveContinuationIssueId(decision: typeof decisions.$inferSelect) {
+    let issueId: string | null = decision.originIssueId;
+    for (let depth = 0; issueId && depth < MAX_CONTINUATION_ANCESTOR_DEPTH; depth += 1) {
+      const [row] = await db.select({ id: issues.id, status: issues.status, parentId: issues.parentId }).from(issues)
+        .where(and(eq(issues.id, issueId), eq(issues.companyId, decision.companyId)));
+      if (!row) break;
+      if (row.status !== "done" && row.status !== "cancelled") return row.id;
+      issueId = row.parentId;
+    }
+    return decision.originIssueId;
+  }
+
   async function deliverContinuation(
     decision: typeof decisions.$inferSelect,
     outcome: "decided" | "expired" | "cancelled",
@@ -618,8 +635,9 @@ export function decisionService(db: Db, options: DecisionServiceOptions) {
     // Delivery is intentionally at-least-once: a crash after wakeup but before
     // this acknowledgement can retry, while a crash before wakeup cannot lose
     // the continuation. Heartbeat wakeups coalesce concurrent queued work.
+    const issueId = await resolveContinuationIssueId(decision);
     await options.wakeOriginAgent({ companyId: decision.companyId, agentId: decision.originAgentId,
-      issueId: decision.originIssueId, decisionId: decision.id, outcome });
+      issueId, ...(issueId !== decision.originIssueId ? { originIssueId: decision.originIssueId } : {}), decisionId: decision.id, outcome });
     await db.update(decisions).set({
       metadata: sql`coalesce(${decisions.metadata}, '{}'::jsonb) || jsonb_build_object(
         'continuationPending', false,

@@ -90,6 +90,25 @@ export function allowsIssueInteractionWake(
   return Boolean(deriveCommentId(contextSnapshot));
 }
 
+/**
+ * Wake reasons the decisions service uses to resume the agent that proposed a
+ * decision (`continuationPolicy: "wake_origin_agent"`). Like a human comment,
+ * a resolved owner decision is explicit human input, so it must reach the
+ * assignee even while the issue still waits on unresolved blockers.
+ */
+export const DECISION_CONTINUATION_WAKE_REASONS: ReadonlySet<string> = new Set([
+  "decision_decided",
+  "decision_expired",
+  "decision_cancelled",
+]);
+
+export function isDecisionContinuationWake(
+  contextSnapshot: Record<string, unknown> | null | undefined,
+): boolean {
+  const wakeReason = readNonEmptyString(contextSnapshot?.wakeReason);
+  return Boolean(wakeReason && DECISION_CONTINUATION_WAKE_REASONS.has(wakeReason));
+}
+
 export function isResolvedInteractionContinuationWakeContext(contextSnapshot: unknown): boolean {
   const context = parseObject(contextSnapshot);
   const interactionId = readNonEmptyString(context.interactionId);

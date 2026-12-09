@@ -2650,7 +2650,7 @@ function renderPaperclipWakePromptBody(
   if (normalized.dependencyBlockedInteraction) {
     lines.push("- dependency-blocked interaction: yes");
     lines.push(
-      "- execution scope: respond or triage the human comment; do not treat blocker-dependent deliverable work as unblocked",
+      "- execution scope: respond or triage the human comment or owner decision; do not treat blocker-dependent deliverable work as unblocked",
     );
     if (normalized.unresolvedBlockerSummaries.length > 0) {
       const blockers = normalized.unresolvedBlockerSummaries

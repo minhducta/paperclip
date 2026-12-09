@@ -3,12 +3,22 @@ import {
   allowsIssueInteractionWake,
   deriveCommentId,
   extractWakeCommentIds,
+  isDecisionContinuationWake,
   isNonAssigneeWorkspaceBusyRetry,
   isResolvedInteractionContinuationWakeContext,
   WORKSPACE_BUSY_RETRY_REASON,
 } from "./wake-context.js";
 
 describe("wake context", () => {
+  it("recognizes decision continuation wakes without a comment", () => {
+    expect(isDecisionContinuationWake({ wakeReason: "decision_decided" })).toBe(true);
+    expect(isDecisionContinuationWake({ wakeReason: "decision_expired" })).toBe(true);
+    expect(isDecisionContinuationWake({ wakeReason: "decision_cancelled" })).toBe(true);
+    expect(isDecisionContinuationWake({ wakeReason: "issue_assigned" })).toBe(false);
+    expect(isDecisionContinuationWake({})).toBe(false);
+    expect(isDecisionContinuationWake(null)).toBe(false);
+  });
+
   it("recognizes a retired available connection without accepting ordinary expiry", () => {
     const context = { interactionId: "connection", interactionStatus: "expired", interactionKind: "connection_intent",
       connectionIntentResolution: "existing_connection", mutation: "interaction", wakeReason: "issue_commented" };

@@ -25,4 +25,16 @@ describe("createDecisionWakeOriginAgent", () => {
       payload: { issueId: "issue-1", decisionId: "decision-1", outcome: "decided" },
     });
   });
+
+  it("carries the closed origin issue when the continuation was redirected", async () => {
+    const wakeup = vi.fn().mockResolvedValue({ id: "run-2" });
+
+    await createDecisionWakeOriginAgent(wakeup)({ ...input, issueId: "root-1", originIssueId: "issue-1", outcome: "expired" });
+    expect(wakeup).toHaveBeenCalledWith("agent-1", {
+      source: "automation",
+      triggerDetail: "system",
+      reason: "decision_expired",
+      payload: { issueId: "root-1", originIssueId: "issue-1", decisionId: "decision-1", outcome: "expired" },
+    });
+  });
 });
