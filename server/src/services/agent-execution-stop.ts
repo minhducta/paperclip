@@ -1,10 +1,26 @@
 import { readProcessStartedAt } from "./hot-restart.js";
 import { runUsedConversationAdapter } from "./conversation-continuation.js";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { environmentLeases, heartbeatRuns, nativeRunFinalizations, type Db } from "@paperclipai/db";
+import { environmentLeases, heartbeatRunEvents, heartbeatRuns, nativeRunFinalizations, type Db } from "@paperclipai/db";
 import { hasNativeLocalProcessStop } from "./native-local-process-stop.js";
 import { hasRemoteTerminationReceipt } from "./remote-execution-termination.js";
 import { isCancelledNativeStartup } from "./cancelled-native-startup.js";
+
+/**
+ * A legacy run cancelled during startup (reassignment, continuation ownership change, suppressed disposition repair)
+ * can carry a claimed conversation adapter without ever invoking it. When its controller settled and it recorded no
+ * process, no session and no `adapter.invoke` event, no adapter process can exist, so it must not hold a pause or
+ * termination open forever.
+ */
+async function isSettledLegacyRunWithoutAdapterInvocation(db: Db, run: typeof heartbeatRuns.$inferSelect) {
+  if (run.runtimeMode !== "legacy" || run.status !== "cancelled" || run.executionStage !== "settled" || !run.finishedAt ||
+      run.processPid || run.processGroupId || run.processStartedAt || run.sessionIdAfter) return false;
+  const [invocation] = await db.select({ id: heartbeatRunEvents.id }).from(heartbeatRunEvents)
+    .where(and(eq(heartbeatRunEvents.companyId, run.companyId), eq(heartbeatRunEvents.runId, run.id),
+      eq(heartbeatRunEvents.eventType, "adapter.invoke")))
+    .limit(1);
+  return !invocation;
+}
 
 /** Cancellation changes admission. Process and lease evidence controls cleanup. */
 export async function agentExecutionsHaveStopped(db: Db, agentIds: string[]) {
@@ -57,6 +73,7 @@ export async function agentExecutionsHaveStopped(db: Db, agentIds: string[]) {
     if (run.runtimeMode === "legacy" && !run.processPid && !run.processGroupId &&
         (run.resultJson?.executionCancellation as Record<string, unknown> | undefined)?.state !== "acknowledged" &&
         !(run.executionStage === "settled" && !await runUsedConversationAdapter(db, run)) &&
+        !await isSettledLegacyRunWithoutAdapterInvocation(db, run) &&
         !await isCancelledNativeStartup(db, run, coordinators.find(row => row.runId === run.id))) return false;
   }
   // Release an expired owner only after its cancelled execution has stop proof.
