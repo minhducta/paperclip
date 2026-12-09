@@ -216,6 +216,46 @@ describeEmbeddedPostgres("heartbeat handoff wake redelivery after lease release"
       .toHaveLength(1);
   });
 
+  it("starts a redelivered automatic continuation instead of leaving it queued", async () => {
+    const seeded = await seedReviewHandoff();
+    // The task came back from review: the system asks its owner to continue,
+    // naming the reviewer's stopped run as the one it continues.
+    expect(await heartbeat.wakeup(seeded.reviewerAgentId, {
+      source: "automation",
+      triggerDetail: "system",
+      reason: "issue_continuation_needed",
+      payload: { issueId: seeded.issueId, retryOfRunId: seeded.outgoingRunId },
+      requestedByActorType: "system",
+      contextSnapshot: {
+        issueId: seeded.issueId,
+        taskId: seeded.issueId,
+        wakeReason: "issue_continuation_needed",
+        retryReason: "issue_continuation_needed",
+        source: "issue.continuation_recovery",
+        retryOfRunId: seeded.outgoingRunId,
+      },
+    })).toBeNull();
+
+    await db.update(environmentLeases).set({ status: "expired", releasedAt: new Date() })
+      .where(eq(environmentLeases.id, seeded.leaseId));
+    await heartbeat.releaseEnvironmentLeasesForRun({
+      runId: seeded.outgoingRunId,
+      companyId: seeded.companyId,
+      agentId: seeded.outgoingAgentId,
+      status: "cancelled",
+    });
+
+    const [queued] = await reviewerRuns(seeded.companyId, seeded.reviewerAgentId);
+    expect(queued?.retryOfRunId).toBe(seeded.outgoingRunId);
+
+    await drainHeartbeatRunsToQuiescence(db, heartbeat);
+    await heartbeat.resumeQueuedRuns();
+    await drainHeartbeatRunsToQuiescence(db, heartbeat);
+    const [after] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, queued!.id));
+    expect(after?.status).not.toBe("queued");
+    expect(after?.startedAt).not.toBeNull();
+  });
+
   it("does not wake an agent that no longer owns the task", async () => {
     const seeded = await seedReviewHandoff();
     expect(await heartbeat.wakeup(seeded.reviewerAgentId, reviewWake(seeded.issueId))).toBeNull();

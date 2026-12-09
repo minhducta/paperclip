@@ -431,16 +431,30 @@ export function createHeartbeatRunControl(db: Db, dependencies: HeartbeatRunCont
       const deliveryPayload: Record<string, unknown> = { ...payload };
       delete deliveryPayload.handoffRedelivery;
       delete deliveryPayload.executionWait;
-      await enqueueWakeup(wake.agentId, {
+      const contextSnapshot = { ...parseObject(redelivery.contextSnapshot) };
+      const queued = await enqueueWakeup(wake.agentId, {
         source: wake.source as WakeupOptions["source"],
         triggerDetail: (wake.triggerDetail ?? undefined) as WakeupOptions["triggerDetail"],
         reason,
         payload: deliveryPayload,
-        contextSnapshot: { ...parseObject(redelivery.contextSnapshot) },
+        contextSnapshot,
         requestedByActorType: (wake.requestedByActorType ?? undefined) as WakeupOptions["requestedByActorType"],
         requestedByActorId: wake.requestedByActorId ?? undefined,
         idempotencyKey: `handoff-redelivery:${wake.id}`,
       });
+      // A recovery wake names the run it continues in its context. Its first
+      // delivery records that link on the queued run (see the stranded-issue
+      // recovery), and the automatic-continuation gate walks it before the run
+      // may start. Without it the run stays queued forever, so record it here
+      // as well.
+      const retryOfRunId = typeof contextSnapshot.retryOfRunId === "string" ? contextSnapshot.retryOfRunId : null;
+      if (queued && retryOfRunId && !queued.retryOfRunId) {
+        await db.update(heartbeatRuns).set({ retryOfRunId, updatedAt: new Date() }).where(and(
+          eq(heartbeatRuns.id, queued.id), eq(heartbeatRuns.companyId, companyId),
+          isNull(heartbeatRuns.retryOfRunId),
+          sql`exists (select 1 from ${heartbeatRuns} prior where prior.id::text = ${retryOfRunId} and prior.company_id = ${companyId})`,
+        ));
+      }
     }
   }
 
