@@ -54,6 +54,7 @@ import {
   eq,
   exists,
   gt,
+  gte,
   inArray,
   isNull,
   isNotNull,
@@ -441,6 +442,43 @@ export function createHeartbeatRunControl(db: Db, dependencies: HeartbeatRunCont
         idempotencyKey: `handoff-redelivery:${wake.id}`,
       });
     }
+  }
+
+  /**
+   * The release above can run before the transaction that recorded the
+   * skipped wake has committed, and then it finds nothing to deliver. The
+   * scheduler calls this sweep to deliver such stranded wakes: the blocking
+   * run has ended and holds no environment lease, yet its receipt is still
+   * undelivered. Receipts younger than `settleMs` are left to the release path.
+   */
+  async function redeliverStrandedHandoffWakes(opts: { now?: Date; settleMs?: number; maxAgeMs?: number } = {}) {
+    const now = opts.now ?? new Date();
+    const settledBefore = new Date(now.getTime() - (opts.settleMs ?? 15_000));
+    const notBefore = new Date(now.getTime() - (opts.maxAgeMs ?? 24 * 60 * 60_000));
+    const blockerRunId = sql<string>`${agentWakeupRequests.payload}->'handoffRedelivery'->>'blockerRunId'`;
+    const stranded = await db.selectDistinct({ companyId: agentWakeupRequests.companyId, runId: heartbeatRuns.id })
+      .from(agentWakeupRequests)
+      .innerJoin(heartbeatRuns, and(
+        eq(heartbeatRuns.companyId, agentWakeupRequests.companyId),
+        sql`${heartbeatRuns.id}::text = ${blockerRunId}`,
+      ))
+      .where(and(
+        eq(agentWakeupRequests.status, "skipped"),
+        eq(agentWakeupRequests.reason, "execution_reconciliation_required"),
+        sql`${blockerRunId} is not null`,
+        sql`${agentWakeupRequests.payload}->'handoffRedelivery'->>'deliveredAt' is null`,
+        lt(agentWakeupRequests.createdAt, settledBefore),
+        gte(agentWakeupRequests.createdAt, notBefore),
+        notInArray(heartbeatRuns.status, [...CANCELLABLE_HEARTBEAT_RUN_STATUSES]),
+        sql`not exists (select 1 from ${environmentLeases} where ${environmentLeases.heartbeatRunId} = ${heartbeatRuns.id} and ${environmentLeases.releasedAt} is null)`,
+      ))
+      .limit(50);
+    for (const row of stranded) {
+      await redeliverHandoffWakesAfterLeaseRelease(row.runId, row.companyId).catch((err) => {
+        logger.warn({ err, runId: row.runId }, "failed to redeliver stranded handoff wakes");
+      });
+    }
+    return { runs: stranded.length };
   }
 
   async function acknowledgeRemoteStop(runId: string, companyId: string) {
@@ -1354,6 +1392,7 @@ export function createHeartbeatRunControl(db: Db, dependencies: HeartbeatRunCont
     cancelBudgetScopeWork,
     releaseIssueExecutionAndPromote,
     releaseEnvironmentLeasesForRun,
+    redeliverStrandedHandoffWakes,
     acknowledgeRemoteStop,
     resumeRemoteStopComments,
     cancelRunInternal,

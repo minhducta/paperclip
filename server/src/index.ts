@@ -1803,6 +1803,8 @@ async function startServerWithDatabaseTeardown(
             .then(() => heartbeat.promoteDueScheduledRetries())
             .then(async (promotion) => {
               await heartbeat.resumeQueuedRuns();
+              await heartbeat.redeliverStrandedHandoffWakes()
+                .catch((err) => logger.error({ err }, "stranded handoff wake redelivery failed"));
               const reconciled = await heartbeat.reconcileStrandedAssignedIssues();
               if (
                 promotion.promoted > 0 ||

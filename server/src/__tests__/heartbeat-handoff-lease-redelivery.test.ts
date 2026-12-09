@@ -187,6 +187,35 @@ describeEmbeddedPostgres("heartbeat handoff wake redelivery after lease release"
     ))).toHaveLength(1);
   });
 
+  it("delivers a wake the lease release missed once the scheduler sweeps", async () => {
+    const seeded = await seedReviewHandoff();
+    expect(await heartbeat.wakeup(seeded.reviewerAgentId, reviewWake(seeded.issueId))).toBeNull();
+
+    // Still held: nothing to deliver yet.
+    expect(await heartbeat.redeliverStrandedHandoffWakes({ settleMs: 0 })).toEqual({ runs: 0 });
+    expect(await reviewerRuns(seeded.companyId, seeded.reviewerAgentId)).toHaveLength(0);
+
+    // The release ran before the skipped wake was committed, so it delivered
+    // nothing; only the lease row shows the release.
+    await db.update(environmentLeases).set({ status: "expired", releasedAt: new Date() })
+      .where(eq(environmentLeases.id, seeded.leaseId));
+
+    // A receipt younger than the settle window is left to the release path.
+    expect(await heartbeat.redeliverStrandedHandoffWakes({ settleMs: 60_000 })).toEqual({ runs: 0 });
+
+    expect(await heartbeat.redeliverStrandedHandoffWakes({ settleMs: 0 })).toEqual({ runs: 1 });
+    const runs = await reviewerRuns(seeded.companyId, seeded.reviewerAgentId);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.contextSnapshot).toMatchObject({ wakeReason: "execution_review_requested" });
+
+    // Delivered receipts are not swept again.
+    await drainHeartbeatRunsToQuiescence(db, heartbeat);
+    expect(await heartbeat.redeliverStrandedHandoffWakes({ settleMs: 0 })).toEqual({ runs: 0 });
+    expect((await reviewerRuns(seeded.companyId, seeded.reviewerAgentId))
+      .filter((run) => (run.contextSnapshot as Record<string, unknown> | null)?.wakeReason === "execution_review_requested"))
+      .toHaveLength(1);
+  });
+
   it("does not wake an agent that no longer owns the task", async () => {
     const seeded = await seedReviewHandoff();
     expect(await heartbeat.wakeup(seeded.reviewerAgentId, reviewWake(seeded.issueId))).toBeNull();

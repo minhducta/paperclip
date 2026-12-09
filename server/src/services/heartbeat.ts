@@ -1546,6 +1546,10 @@ export function heartbeatService(
     return runControl.cancelRunInternal(...args);
   }
 
+  function redeliverStrandedHandoffWakes(...args: Parameters<typeof runControl.redeliverStrandedHandoffWakes>) {
+    return runControl.redeliverStrandedHandoffWakes(...args);
+  }
+
   function resumeExecutionWaitComments(...args: Parameters<typeof runControl.resumeExecutionWaitComments>) {
     return runControl.resumeExecutionWaitComments(...args);
   }
@@ -5272,6 +5276,7 @@ export function heartbeatService(
     resumeRemoteStopComments,
     resumeQueuedCommentInterrupt,
     resumeExecutionWaitComments,
+    redeliverStrandedHandoffWakes,
 
     sweepStaleIssueLocks,
 
